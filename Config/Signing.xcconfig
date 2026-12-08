@@ -1,0 +1,10 @@
+// Code signing of the Parley app. Ad hoc by default.
+//
+// With the self-signed "Parley Release Signing" certificate in your keychain (README,
+// "Releasing"), copy Signing.local.xcconfig.example to Signing.local.xcconfig (not committed):
+// your builds are then signed like the releases, so macOS sees them as the same app and
+// permissions (microphone, Accessibility) survive rebuilds.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+
+#include? "Signing.local.xcconfig"

@@ -10,3 +10,6 @@ Packages/ParleyKit/.swiftpm/
 Tools/test-server/data/
 dist/
 build/
+
+# Your own signing settings (see Config/Signing.xcconfig)
+Config/Signing.local.xcconfig

@@ -108,3 +108,6 @@ The fixed certificate keeps granted permissions (microphone, Accessibility) acro
 doesn't satisfy Gatekeeper, which needs a Developer ID (PLAN.md, M6): until then macOS asks
 once ("Open Anyway"), and Homebrew carries that approval over to upgrades with the same signer. Locally, `Tools/make-dist.sh` signs with the certificate when it
 is in your keychain (double-click the .p12), otherwise ad hoc.
+To sign your Xcode builds with it too (permissions then survive rebuilds), copy
+`Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig` and run `xcodegen generate`.
+Allow `codesign` to use the key once ("Always Allow").
