@@ -51,7 +51,6 @@ struct UserMenu: View {
         var showComment: () -> Void
         var editComment: () -> Void
         var register: () -> Void
-        var showInfo: () -> Void
         var present: (UserSheet) -> Void
         var chooseAvatar: () -> Void
     }
@@ -75,7 +74,6 @@ struct UserMenu: View {
             Button(local.nickname == nil ? "Set Nickname…" : "Change Nickname…") { actions.present(.nickname) }
             Divider()
         }
-        Button("Information…", action: actions.showInfo)
         Button("View Comment…", action: actions.showComment)
             .disabled(!hasComment)
         if isSelf {

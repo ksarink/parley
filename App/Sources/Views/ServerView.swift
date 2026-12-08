@@ -18,17 +18,18 @@ struct ServerView: View {
             if let problem = connection.audioProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                            .padding(8)
                     .background(.yellow.opacity(0.2))
             }
         }
-        .navigationTitle(connection.model.channels[ServerModel.rootChannelID]?.name ?? connection.address.host)
-        .navigationSubtitle(subtitle)
+        // The window keeps its title (Window menu, Mission Control), but the toolbar shows a
+        // clickable copy: title and subtitle open the server information.
+        .navigationTitle(title)
+        .toolbar(removing: .title)
         .toolbar { toolbar }
-        .sheet(isPresented: $showsServerInfo) {
-            ServerInfoView(connection: connection)
-        }
+        // SwiftUI puts the buttons right after our title; the title stretches to push them right.
+        .onAppear { MainWindowController.shared.setStretchesToolbarTitle(true) }
+        .onDisappear { MainWindowController.shared.setStretchesToolbarTitle(false) }
         .sheet(isPresented: $editsAccessTokens) {
             AccessTokensSheet(tokens: connection.accessTokens) { tokens in
                 connection.setAccessTokens(tokens)
@@ -48,6 +49,10 @@ struct ServerView: View {
         } message: {
             Text(connection.notice ?? "")
         }
+    }
+
+    private var title: String {
+        connection.model.channels[ServerModel.rootChannelID]?.name ?? connection.address.host
     }
 
     private var subtitle: String {
@@ -71,7 +76,16 @@ struct ServerView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup {
+        ToolbarItem(placement: .navigation) {
+            ServerTitleButton(title: title, subtitle: subtitle, isOpen: $showsServerInfo) {
+                ServerInfoView(connection: connection)
+            }
+            // The item is stretched (see MainWindowController); the title stays left.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .hidingSharedBackground()
+        ToolbarItemGroup(placement: .primaryAction) {
             let own = connection.ownUser
             if connection.transmitMode == .pushToTalk {
                 PushToTalkButton(connection: connection)
@@ -86,12 +100,6 @@ struct ServerView: View {
             }
             .help("Transmit mode")
             AudioButton()
-            Button {
-                showsServerInfo = true
-            } label: {
-                Label("Server Information", systemImage: "info.circle")
-            }
-            .help("Server and connection details")
             Button {
                 editsAccessTokens = true
             } label: {
@@ -174,3 +182,54 @@ private struct ReconnectOverlay: View {
 }
 
 /// Microphone volume and a self-test, in a popover.
+
+/// The window title and subtitle, as before, but clickable: a light highlight on hover (no
+/// round toolbar button) shows it opens the server information.
+private struct ServerTitleButton<Info: View>: View {
+    let title: String
+    let subtitle: String
+    @Binding var isOpen: Bool
+    @ViewBuilder let info: () -> Info
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            isOpen.toggle()
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(title).font(.headline)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .opacity(isHovered || isOpen ? 1 : 0.5)
+                }
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                .quaternary.opacity(isOpen ? 0.9 : isHovered ? 0.6 : 0),
+                in: .rect(cornerRadius: 6)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Server and connection details")
+        .accessibilityLabel("\(title), \(subtitle). Server information")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom, content: info)
+    }
+}
+
+extension ToolbarContent {
+    /// No glass capsule behind the item (macOS 26 and later).
+    @ToolbarContentBuilder func hidingSharedBackground() -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}

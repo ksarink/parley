@@ -1,5 +1,6 @@
 import AppKit
 import MumbleCore
+import MumbleRichText
 import SwiftUI
 
 /// Connection details of a user, refreshed while shown.
@@ -7,16 +8,24 @@ struct UserInfoView: View {
     let user: User
     let connection: ConnectionModel
 
+    @State private var commentHeight: CGFloat = 0
+
     private var stats: UserStatistics? { connection.userStatistics[user.id] }
+    private var hasComment: Bool { !user.comment.isEmpty || user.commentHash != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            // Avatar, with the name and comment beside it.
+            HStack(alignment: .top, spacing: 12) {
                 if let avatar = connection.avatarImages[user.id] {
-                    AvatarView(image: avatar, size: 48, isTalking: false)
+                    AvatarView(image: avatar, size: 72, isTalking: false)
                 }
-                Text(user.name).font(.headline)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(user.name).font(.headline)
+                    if hasComment { comment }
+                }
             }
+            Divider()
             if let stats {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                     InfoRow("Client", InfoFormat.client(stats))
@@ -38,7 +47,8 @@ struct UserInfoView: View {
         .font(.body)
         .lineLimit(nil)
         .padding(16)
-        .frame(minWidth: 300, alignment: .leading)
+        .frame(width: 360, alignment: .leading)
+        .onAppear { connection.fetchComment(of: user) }
         .task {
             // Refresh while shown.
             while !Task.isCancelled {
@@ -49,10 +59,25 @@ struct UserInfoView: View {
     }
 }
 
+extension UserInfoView {
+    @ViewBuilder fileprivate var comment: some View {
+        if user.hasUnfetchedComment {
+            ProgressView().controlSize(.small)
+        } else {
+            ScrollView {
+                RichTextView(rich: RichText(html: user.comment), maxImageWidth: 240)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { commentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(max(commentHeight, 16), 200))
+        }
+    }
+}
+
 /// The server and our connection to it.
 struct ServerInfoView: View {
     let connection: ConnectionModel
-    @Environment(\.dismiss) private var dismiss
 
     private var info: ServerInfo { connection.serverInfo }
     private var own: UserStatistics? { connection.model.ownSession.flatMap { connection.userStatistics[$0] } }
@@ -75,11 +100,6 @@ struct ServerInfoView: View {
                 InfoRow("Packet loss to server", own?.fromClient.flatMap(InfoFormat.loss))
                 InfoRow("Packet loss from server", own?.fromServer.flatMap(InfoFormat.loss))
                 InfoRow("Connected for", own?.onlineSeconds.map(InfoFormat.duration))
-            }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)

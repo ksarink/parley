@@ -181,13 +181,15 @@ private struct UserRow: View {
             statusIcons
         }
         .contentShape(.rect)
+        // A click shows who this is: connection details and comment.
+        .onTapGesture { showsInfo.toggle() }
         .contextMenu {
             UserMenu(
                 user: user, connection: connection, isSelf: isSelf, hasComment: hasComment,
                 actions: UserMenu.Actions(
                     showVolume: { showsVolume = true }, showComment: { showsComment = true },
                     editComment: { editsComment = true }, register: { confirmsRegistration = true },
-                    showInfo: { showsInfo = true }, present: { sheet = $0 }, chooseAvatar: chooseAvatar
+                    present: { sheet = $0 }, chooseAvatar: chooseAvatar
                 )
             )
         }
