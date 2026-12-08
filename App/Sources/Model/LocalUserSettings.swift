@@ -43,7 +43,19 @@ final class LocalUserSettings {
     }
 
     func entry(for user: User) -> Entry {
-        entries[Self.key(for: user)] ?? Entry()
+        var entry = entries[Self.key(for: user)] ?? Entry()
+        if !Self.canBeFriend(user) {
+            // Kept by name only, which anyone with that name on any server would match.
+            entry.isFriend = false
+            entry.note = nil
+            entry.friendSince = nil
+        }
+        return entry
+    }
+
+    /// Only users with a certificate: that is what recognises them, on every server.
+    static func canBeFriend(_ user: User) -> Bool {
+        !user.certificateHash.isEmpty
     }
 
     func setVolume(_ volume: Double, for user: User) {
@@ -67,6 +79,7 @@ final class LocalUserSettings {
 
     /// Marks someone as a friend (with an optional note), or no longer; that also drops the note.
     func setFriend(_ isFriend: Bool, note: String? = nil, for user: User) {
+        guard Self.canBeFriend(user) else { return }
         var entry = entry(for: user)
         // Editing the note keeps the original date.
         entry.friendSince = isFriend ? entry.friendSince ?? .now : nil

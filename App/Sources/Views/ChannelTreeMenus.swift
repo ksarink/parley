@@ -76,8 +76,12 @@ struct UserMenu: View {
             if local.isFriend {
                 Button(local.note == nil ? "Add Note…" : "Edit Note…") { actions.present(.friend) }
                 Button("Remove Friend") { connection.localUsers.setFriend(false, for: user) }
-            } else {
+            } else if LocalUserSettings.canBeFriend(user) {
                 Button("Add Friend…") { actions.present(.friend) }
+            } else {
+                // Without a certificate they can't be recognised reliably.
+                Button("Add Friend… (no certificate)") {}
+                    .disabled(true)
             }
             Divider()
         }
