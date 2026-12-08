@@ -21,6 +21,7 @@ private struct ChannelNode: View {
     let id: ChannelID
     let connection: ConnectionModel
     @Binding var collapsed: Set<ChannelID>
+    @State private var isDropTarget = false
 
     var body: some View {
         let model = connection.model
@@ -34,7 +35,14 @@ private struct ChannelNode: View {
                 }
             } label: {
                 ChannelRow(channel: channel, isCurrent: model.ownUser?.channelID == id)
+                    .padding(.horizontal, 4)
+                    .background(isDropTarget ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 5))
                     .contentShape(.rect)
+                    .dropDestination(for: String.self) { items, _ in
+                        let users = items.compactMap(UserDrag.session(from:))
+                        users.forEach { connection.move($0, to: id) }
+                        return !users.isEmpty
+                    } isTargeted: { isDropTarget = $0 }
                     .onTapGesture(count: 2) { connection.join(id) }
                     .contextMenu {
                         Button("Join Channel") { connection.join(id) }
@@ -94,6 +102,15 @@ private struct UserRow: View {
         .help(HTMLText.plainText(user.comment))
         .contentShape(.rect)
         .contextMenu { menu }
+        .draggable(UserDrag.payload(for: user)) {
+            Label(user.name, systemImage: "person.fill").padding(4)
+        }
+        // Dropping onto a user moves into that user's channel.
+        .dropDestination(for: String.self) { items, _ in
+            let users = items.compactMap(UserDrag.session(from:))
+            users.forEach { connection.move($0, to: user.channelID) }
+            return !users.isEmpty
+        }
         .popover(isPresented: $showsVolume, arrowEdge: .trailing) {
             LocalVolumeView(user: user, connection: connection)
         }
@@ -205,5 +222,18 @@ private struct CommentView: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Drag payload for a user in the tree: plain text with a prefix, so stray text dropped onto
+/// a channel is ignored.
+private enum UserDrag {
+    private static let prefix = "parley-user:"
+
+    static func payload(for user: User) -> String { prefix + String(user.id) }
+
+    static func session(from text: String) -> SessionID? {
+        guard text.hasPrefix(prefix) else { return nil }
+        return SessionID(text.dropFirst(prefix.count))
     }
 }

@@ -11,6 +11,15 @@ extension Session {
         send(.userState, message)
     }
 
+    /// Moves another user to a channel. Needs the Move permission; otherwise the server
+    /// answers with PermissionDenied.
+    public func moveUser(_ userSession: SessionID, to channelID: ChannelID) {
+        var message = MumbleProto_UserState()
+        message.session = userSession
+        message.channelID = channelID
+        send(.userState, message)
+    }
+
     public func setSelfMute(_ mute: Bool, deafen: Bool) {
         guard let own = model.ownSession else { return }
         var message = MumbleProto_UserState()

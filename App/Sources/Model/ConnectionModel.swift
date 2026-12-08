@@ -119,6 +119,18 @@ final class ConnectionModel {
 
     // MARK: Other users
 
+    /// Moves a user (or ourselves) to a channel, e.g. after dragging them there.
+    func move(_ userID: SessionID, to channelID: ChannelID) {
+        guard let user = model.users[userID], user.channelID != channelID,
+              model.channels[channelID] != nil else { return }
+        if userID == model.ownSession {
+            join(channelID)
+            return
+        }
+        let session = session
+        Task { await session.moveUser(userID, to: channelID) }
+    }
+
     func setLocalVolume(_ volume: Double, for user: User) {
         localUsers.setVolume(volume, for: user)
         updateLocalGains()
