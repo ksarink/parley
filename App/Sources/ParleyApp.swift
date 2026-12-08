@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct ParleyApp: App {
     @State private var appModel = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     static let mainWindowID = "main"
 
@@ -13,10 +14,27 @@ struct ParleyApp: App {
             RootView()
                 .environment(appModel)
                 .frame(minWidth: 640, minHeight: 420)
+                .background(MainWindowAccessor())
+                .onAppear {
+                    let appModel = appModel
+                    MainWindowController.shared.onQuit = { appModel.disconnect() }
+                }
         }
         .defaultSize(width: 900, height: 600)
         .windowResizability(.contentMinSize)
         .commands {
+            // ⌘M hides the main window to the menu bar, like its minimise button.
+            CommandGroup(replacing: .windowSize) {
+                Button("Minimize") {
+                    if MainWindowController.shared.isMainWindowKey {
+                        MainWindowController.shared.hideToMenuBar()
+                    } else {
+                        NSApp.keyWindow?.miniaturize(nil)
+                    }
+                }
+                .keyboardShortcut("m")
+                Button("Zoom") { NSApp.keyWindow?.zoom(nil) }
+            }
             CommandGroup(replacing: .help) {
                 Button("Acknowledgements") {
                     if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") {
@@ -31,7 +49,7 @@ struct ParleyApp: App {
                 .environment(appModel)
         }
 
-        // Mute, deafen and status without the window; Parley keeps running when it's closed.
+        // Mute, deafen and status without the window; minimising hides Parley here.
         MenuBarExtra {
             MenuBarMenu()
                 .environment(appModel)

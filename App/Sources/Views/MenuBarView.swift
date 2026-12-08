@@ -82,11 +82,18 @@ struct MenuBarMenu: View {
 
     var body: some View {
         @Bindable var appModel = appModel
+        // Status first (grey, not clickable), then the way back to the window.
         if let connection = activeConnection {
             Text(status(of: connection))
             if let channel = channelName(of: connection) {
                 Text("Channel: \(channel)")
             }
+        } else {
+            Text("Not Connected")
+        }
+        Divider()
+        Button("Open Parley") { showWindow() }
+        if let connection = activeConnection {
             Divider()
             Toggle("Mute", isOn: Binding {
                 connection.ownUser?.isSelfMuted ?? false
@@ -102,9 +109,9 @@ struct MenuBarMenu: View {
             Divider()
             Button("Disconnect") { appModel.disconnect() }
         } else {
-            Text("Not Connected")
             let servers = appModel.servers.favorites + appModel.servers.recents
             if !servers.isEmpty {
+                Divider()
                 Menu("Connect To") {
                     ForEach(appModel.servers.favorites) { server in
                         Button(title(of: server)) { connect(to: server) }
@@ -119,7 +126,6 @@ struct MenuBarMenu: View {
             }
         }
         Divider()
-        Button("Open Parley") { showWindow() }
         SettingsLink { Text("Settings…") }
         Divider()
         Button("Quit Parley") { NSApp.terminate(nil) }
@@ -162,7 +168,9 @@ struct MenuBarMenu: View {
     }
 
     private func showWindow() {
-        openWindow(id: ParleyApp.mainWindowID)
-        NSApp.activate()
+        if !MainWindowController.shared.show() {
+            openWindow(id: ParleyApp.mainWindowID)
+            NSApp.activate()
+        }
     }
 }
