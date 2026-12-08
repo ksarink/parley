@@ -161,6 +161,13 @@ final class ConnectionModel {
             .replacingOccurrences(of: "\n", with: "<br>")
     }
 
+    /// Fetches the channel's description if the server only sent its hash.
+    func fetchDescription(of channel: Channel) {
+        guard channel.hasUnfetchedDescription else { return }
+        let session = session
+        Task { await session.requestChannelDescriptions(of: [channel.id]) }
+    }
+
     /// Fetches the user's comment if the server only sent its hash.
     func fetchComment(of user: User) {
         guard user.hasUnfetchedComment else { return }

@@ -46,6 +46,15 @@ extension Session {
         send(.requestBlob, message)
     }
 
+    /// Asks the server for the full descriptions of these channels; they arrive as
+    /// `ChannelState` updates.
+    public func requestChannelDescriptions(of channels: [ChannelID]) {
+        guard !channels.isEmpty else { return }
+        var message = MumbleProto_RequestBlob()
+        message.channelDescription = channels
+        send(.requestBlob, message)
+    }
+
     public func sendTextMessage(_ text: String, toChannel channelID: ChannelID) {
         var message = MumbleProto_TextMessage()
         message.channelID = [channelID]

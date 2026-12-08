@@ -22,6 +22,7 @@ private struct ChannelNode: View {
     let connection: ConnectionModel
     @Binding var collapsed: Set<ChannelID>
     @State private var isDropTarget = false
+    @State private var showsDescription = false
 
     var body: some View {
         let model = connection.model
@@ -34,7 +35,9 @@ private struct ChannelNode: View {
                     ChannelNode(id: child.id, connection: connection, collapsed: $collapsed)
                 }
             } label: {
-                ChannelRow(channel: channel, isCurrent: model.ownUser?.channelID == id)
+                ChannelRow(channel: channel, isCurrent: model.ownUser?.channelID == id) {
+                    connection.fetchDescription(of: channel)
+                }
                     .padding(.horizontal, 4)
                     .background(isDropTarget ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 5))
                     .contentShape(.rect)
@@ -47,6 +50,15 @@ private struct ChannelNode: View {
                     .contextMenu {
                         Button("Join Channel") { connection.join(id) }
                             .disabled(model.ownUser?.channelID == id)
+                        Button("View Description…") { showsDescription = true }
+                            .disabled(!channel.hasDescription)
+                    }
+                    .popover(isPresented: $showsDescription, arrowEdge: .trailing) {
+                        CommentView(
+                            title: channel.displayName, html: channel.description,
+                            isLoading: channel.hasUnfetchedDescription
+                        )
+                        .onAppear { connection.fetchDescription(of: channel) }
                     }
             }
         }
@@ -64,17 +76,32 @@ private struct ChannelNode: View {
 private struct ChannelRow: View {
     let channel: Channel
     let isCurrent: Bool
+    let fetchDescription: () -> Void
 
     var body: some View {
-        Label {
-            Text(channel.name.isEmpty ? "Root" : channel.name)
-                .fontWeight(isCurrent ? .semibold : .regular)
-        } icon: {
-            Image(systemName: channel.links.isEmpty ? "number" : "link")
-                .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            Label {
+                Text(channel.displayName)
+                    .fontWeight(isCurrent ? .semibold : .regular)
+            } icon: {
+                Image(systemName: channel.links.isEmpty ? "number" : "link")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if channel.hasDescription {
+                CommentBadge(
+                    title: channel.displayName, html: channel.description,
+                    isLoading: channel.hasUnfetchedDescription, onShow: fetchDescription
+                )
+                .font(.caption)
+            }
         }
-        .help(HTMLText.plainText(channel.description))
     }
+}
+
+private extension Channel {
+    var displayName: String { name.isEmpty ? "Root" : name }
+    var hasDescription: Bool { !description.isEmpty || descriptionHash != nil }
 }
 
 private struct UserRow: View {
@@ -126,7 +153,7 @@ private struct UserRow: View {
                 .onAppear { connection.fetchComment(of: user) }
         }
         .popover(isPresented: $showsComment, arrowEdge: .trailing) {
-            CommentView(user: user)
+            CommentView(title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment)
                 .onAppear { connection.fetchComment(of: user) }
         }
     }
@@ -162,7 +189,11 @@ private struct UserRow: View {
                 icon(local.volume > 0 ? "speaker.wave.3.fill" : "speaker.wave.1.fill", .secondary,
                      "Volume for you: \(LocalVolumeView.format(local.volume))")
             }
-            if hasComment { CommentBadge(user: user, connection: connection) }
+            if hasComment {
+                CommentBadge(
+                    title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment
+                ) { connection.fetchComment(of: user) }
+            }
             if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
         .font(.caption)
@@ -209,33 +240,41 @@ private struct LocalVolumeView: View {
     }
 }
 
-/// A user's comment as plain text.
+/// A comment or channel description as plain text, with a spinner while it is fetched.
 private struct CommentView: View {
-    let user: User
+    let title: String
+    let html: String
+    let isLoading: Bool
+    /// Measured height of the whole text.
+    @State private var textHeight: CGFloat = 0
+
+    private static let maxTextHeight: CGFloat = 300
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Comment of \(user.name)").font(.headline)
-            if user.hasUnfetchedComment {
+            Text(title).font(.headline)
+            if isLoading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)
             } else {
-                // Short comments size the popover; long ones scroll.
-                ViewThatFits(in: .vertical) {
-                    text
-                    ScrollView { text }
+                // The popover takes the text's real height (measured, so it also grows when the
+                // text arrives after a fetch); beyond the maximum it scrolls.
+                ScrollView {
+                    Text(HTMLText.plainText(html))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
                 }
-                .frame(maxHeight: 300)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(max(textHeight, 16), Self.maxTextHeight))
             }
         }
         .padding()
         .frame(width: 320)
-    }
-
-    private var text: some View {
-        Text(HTMLText.plainText(user.comment))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // A popover inherits the environment of where it's attached: list rows limit text to
+        // one line, and the badges use a small font. Reset both so it looks the same everywhere.
+        .font(.body)
+        .lineLimit(nil)
     }
 }
 
@@ -307,12 +346,16 @@ private struct EditCommentView: View {
     }
 }
 
-/// Speech bubble for a user with a comment; resting the mouse on it shows the comment.
+/// Speech bubble for a user's comment or a channel's description; resting the mouse on it
+/// shows the text.
 private struct CommentBadge: View {
-    let user: User
-    let connection: ConnectionModel
+    let title: String
+    let html: String
+    let isLoading: Bool
+    /// Called when the popover opens (to fetch the text if needed).
+    let onShow: () -> Void
     @State private var isHovering = false
-    @State private var showsComment = false
+    @State private var showsText = false
 
     var body: some View {
         Image(systemName: "text.bubble")
@@ -321,19 +364,19 @@ private struct CommentBadge: View {
             .onHover { hovering in
                 isHovering = hovering
                 guard hovering else {
-                    showsComment = false
+                    showsText = false
                     return
                 }
                 // A short delay, like a tooltip, so moving the mouse across doesn't flash it.
                 Task {
                     try? await Task.sleep(for: .milliseconds(400))
-                    if isHovering { showsComment = true }
+                    if isHovering { showsText = true }
                 }
             }
-            .popover(isPresented: $showsComment, arrowEdge: .trailing) {
-                CommentView(user: user)
-                    .onAppear { connection.fetchComment(of: user) }
+            .popover(isPresented: $showsText, arrowEdge: .trailing) {
+                CommentView(title: title, html: html, isLoading: isLoading)
+                    .onAppear(perform: onShow)
             }
-            .accessibilityLabel("Has a comment")
+            .accessibilityLabel(title)
     }
 }

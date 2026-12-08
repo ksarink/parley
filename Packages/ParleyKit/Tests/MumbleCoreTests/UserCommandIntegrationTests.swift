@@ -111,4 +111,44 @@ struct UserCommandIntegrationTests {
         await reader.disconnect()
         await author.disconnect()
     }
+
+    /// Long channel descriptions reach clients only as a hash; RequestBlob fetches the text.
+    @Test(arguments: SessionIntegrationTests.servers.map(\.port))
+    func longChannelDescriptionIsFetchedOnRequest(port: UInt16) async throws {
+        let admin = Session(configuration: SessionConfiguration(
+            address: ServerAddress(host: "127.0.0.1", port: port),
+            username: "SuperUser", password: "parley-dev", identity: nil, trust: TrustAllServers()
+        ))
+        Task { await admin.connect() }
+        #expect(await eventually { await admin.state == .connected })
+        let channelName = "parley-description-test"
+        if await !admin.model.channels.values.contains(where: { $0.name == channelName }) {
+            var create = MumbleProto_ChannelState()
+            create.parent = ServerModel.rootChannelID
+            create.name = channelName
+            await admin.send(.channelState, create)
+        }
+        #expect(await eventually { await admin.model.channels.values.contains { $0.name == channelName } })
+        let channelID = try #require(await admin.model.channels.values.first { $0.name == channelName }?.id)
+
+        // Unique per run, so the server really sends a new hash.
+        let description = "<p>Run \(UUID().uuidString): " + String(repeating: "A long description. ", count: 20) + "</p>"
+        var update = MumbleProto_ChannelState()
+        update.channelID = channelID
+        update.description_p = description
+        await admin.send(.channelState, update)
+        // Even the sender gets a long description back only as its hash.
+        #expect(await eventually { await admin.model.channels[channelID]?.hasUnfetchedDescription == true })
+
+        let reader = session(port: port, username: "parley-description-reader-\(port)")
+        Task { await reader.connect() }
+        #expect(await eventually { await reader.state == .connected })
+        #expect(await eventually { await reader.model.channels[channelID]?.hasUnfetchedDescription == true })
+
+        await reader.requestChannelDescriptions(of: [channelID])
+        #expect(await eventually { await reader.model.channels[channelID]?.description == description })
+
+        await reader.disconnect()
+        await admin.disconnect()
+    }
 }

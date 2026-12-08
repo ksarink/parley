@@ -10,7 +10,11 @@ public struct Channel: Identifiable, Sendable, Equatable {
     public var parentID: ChannelID?
     public var name: String
     public var position: Int32 = 0
+    /// The description, if the server sent it. Long ones arrive only as `descriptionHash`;
+    /// fetch them with `Session.requestChannelDescriptions`.
     public var description: String = ""
+    /// Hash of the description, set when the server didn't send the text itself.
+    public var descriptionHash: Data?
     public var isTemporary = false
     public var links: Set<ChannelID> = []
     public var maxUsers: UInt32 = 0
@@ -22,6 +26,9 @@ public struct Channel: Identifiable, Sendable, Equatable {
         self.parentID = parentID
         self.name = name
     }
+
+    /// The server has a description we haven't fetched yet.
+    public var hasUnfetchedDescription: Bool { description.isEmpty && descriptionHash != nil }
 }
 
 public struct User: Identifiable, Sendable, Equatable {
@@ -83,7 +90,16 @@ public struct ServerModel: Sendable, Equatable {
 
         if message.hasParent, id != Self.rootChannelID, message.parent != id { channel.parentID = message.parent }
         if message.hasName { channel.name = message.name }
-        if message.hasDescription_p { channel.description = message.description_p }
+        if message.hasDescriptionHash {
+            let hash = message.descriptionHash.isEmpty ? nil : message.descriptionHash
+            // A different hash means a different description: drop the stale text.
+            if hash != channel.descriptionHash, !message.hasDescription_p { channel.description = "" }
+            channel.descriptionHash = hash
+        }
+        if message.hasDescription_p {
+            channel.description = message.description_p
+            if message.description_p.isEmpty { channel.descriptionHash = nil }
+        }
         if message.hasTemporary { channel.isTemporary = message.temporary }
         if message.hasPosition { channel.position = message.position }
         if message.hasMaxUsers { channel.maxUsers = message.maxUsers }

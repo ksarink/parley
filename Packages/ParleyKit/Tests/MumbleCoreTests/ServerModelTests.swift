@@ -180,4 +180,29 @@ struct ServerModelTests {
         #expect(model.users[10]?.commentHash == nil)
         #expect(model.users[10]?.hasUnfetchedComment == false)
     }
+
+    @Test func longChannelDescriptionsArriveAsHashAndAreFilledInLater() {
+        var model = syncedModel()
+        var hashOnly = channel(1)
+        hashOnly.descriptionHash = Data([1, 2])
+        model.apply(hashOnly)
+        #expect(model.channels[1]?.hasUnfetchedDescription == true)
+        #expect(model.channels[1]?.name == "Lobby")
+
+        var text = channel(1)
+        text.description_p = "Welcome to the <i>lobby</i>"
+        model.apply(text)
+        #expect(model.channels[1]?.description == "Welcome to the <i>lobby</i>")
+        #expect(model.channels[1]?.hasUnfetchedDescription == false)
+
+        var changed = channel(1)
+        changed.descriptionHash = Data([3])
+        model.apply(changed)
+        #expect(model.channels[1]?.hasUnfetchedDescription == true)
+
+        var cleared = channel(1)
+        cleared.description_p = ""
+        model.apply(cleared)
+        #expect(model.channels[1]?.descriptionHash == nil)
+    }
 }
