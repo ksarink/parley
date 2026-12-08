@@ -1,3 +1,8 @@
 // Copy to Signing.local.xcconfig to sign your builds with the release certificate.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = Parley Release Signing
+
+// Debug builds load Parley.debug.dylib (SwiftUI previews). The hardened runtime only allows
+// libraries with the app's Team ID, and a self-signed certificate has none: off for Debug.
+// The signing identity (and so the permissions) stays the same.
+ENABLE_HARDENED_RUNTIME[config=Debug] = NO
