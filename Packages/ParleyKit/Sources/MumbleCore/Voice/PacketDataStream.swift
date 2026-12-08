@@ -1,3 +1,6 @@
+// Ported from Mumble's PacketDataStream.h.
+// Copyright The Mumble Developers. BSD 3-Clause License; see Protos/LICENSE.
+
 /// Mumble's own variable-length integer encoding, used by the legacy (< 1.5) voice packet
 /// format. This is **not** the protobuf varint: the length is given by the prefix bits of the
 /// first byte, big-endian payload. Ported from `PacketDataStream.h` in upstream Mumble.

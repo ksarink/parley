@@ -117,18 +117,31 @@ public struct ServerModel: Sendable, Equatable {
 
     // MARK: Queries
 
-    /// Direct sub-channels, in display order (position, then name).
+    /// Direct sub-channels, in display order: by position, then by name in the user's locale
+    /// (like desktop Mumble's `Channel::lessThan`).
     public func subchannels(of id: ChannelID) -> [Channel] {
         channels.values
             .filter { $0.parentID == id && $0.id != id }
-            .sorted { ($0.position, $0.name.lowercased(), $0.id) < ($1.position, $1.name.lowercased(), $1.id) }
+            .sorted { first, second in
+                if first.position != second.position { return first.position < second.position }
+                let order = first.name.localizedCompare(second.name)
+                return order == .orderedSame ? first.id < second.id : order == .orderedAscending
+            }
     }
 
-    /// Users in a channel, sorted by name.
+    /// Users in a channel, ordered like desktop Mumble's `User::lessThan`: by name, case
+    /// insensitive and deliberately not locale-aware (everyone sees the same order); names
+    /// that differ only in case are ordered case-sensitively.
     public func users(in id: ChannelID) -> [User] {
         users.values
             .filter { $0.channelID == id }
-            .sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+            .sorted { first, second in
+                let firstFolded = Array(first.name.lowercased().utf16)
+                let secondFolded = Array(second.name.lowercased().utf16)
+                if firstFolded != secondFolded { return firstFolded.lexicographicallyPrecedes(secondFolded) }
+                if first.name != second.name { return first.name.utf16.lexicographicallyPrecedes(second.name.utf16) }
+                return first.id < second.id
+            }
     }
 
     // MARK: Private

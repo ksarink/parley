@@ -20,9 +20,12 @@ public struct SessionConfiguration: Sendable {
     public var accessTokens: [String]
     public var identity: ClientIdentity?
     public var trust: any ServerTrustEvaluating
-    /// Receives every audio packet from the server, on the session's executor, in arrival order.
-    /// Must return quickly (hand the packet to the playback side and return).
+    /// Receives every audio packet from the server: from the session's executor (TCP) or the
+    /// UDP socket's queue, possibly concurrently while the route changes. Must be thread-safe
+    /// and return quickly (hand the packet to the playback side and return).
     public var voiceHandler: (@Sendable (AudioPacket) -> Void)?
+    /// Send voice over UDP when it works. Off: voice always goes through the TCP tunnel.
+    public var allowsUDP: Bool
 
     public init(
         address: ServerAddress,
@@ -31,7 +34,8 @@ public struct SessionConfiguration: Sendable {
         accessTokens: [String] = [],
         identity: ClientIdentity?,
         trust: any ServerTrustEvaluating,
-        voiceHandler: (@Sendable (AudioPacket) -> Void)? = nil
+        voiceHandler: (@Sendable (AudioPacket) -> Void)? = nil,
+        allowsUDP: Bool = true
     ) {
         self.address = address
         self.username = username
@@ -40,6 +44,7 @@ public struct SessionConfiguration: Sendable {
         self.identity = identity
         self.trust = trust
         self.voiceHandler = voiceHandler
+        self.allowsUDP = allowsUDP
     }
 }
 
@@ -155,7 +160,7 @@ public struct ChatMessage: Sendable, Equatable, Identifiable {
     }
 }
 
-/// UDP voice encryption parameters, kept until UDP transport exists (M3).
+/// UDP voice encryption parameters from the server's last full `CryptSetup`.
 public struct CryptParameters: Sendable, Equatable {
     public var key: Data
     public var clientNonce: Data
@@ -170,4 +175,6 @@ public enum SessionEvent: Sendable {
     case permissionDenied(String)
     /// Round-trip time of the TCP control connection.
     case latency(Duration)
+    /// Voice moved between UDP and the TCP tunnel.
+    case voiceRoute(VoiceRoute)
 }

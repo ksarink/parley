@@ -11,8 +11,9 @@ import SwiftProtobuf
 public actor Session {
     public nonisolated let events: AsyncStream<SessionEvent>
     public nonisolated let configuration: SessionConfiguration
-    /// Sends our audio; usable from any thread once the session is connected.
-    public nonisolated let voice = VoiceSender()
+    /// Carries our audio (usable from any thread once connected) and the server's, over UDP
+    /// when possible and through the TCP tunnel otherwise.
+    public nonisolated let voice: VoiceTransport
 
     public private(set) var state: SessionState = .idle
     public private(set) var model = ServerModel()
@@ -25,6 +26,8 @@ public actor Session {
     private var channel: ControlChannel?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var udpPingTask: Task<Void, Never>?
+    private var tcpPings = RunningStatistics()
     private var warnedAboutSilence = false
     private var lastReceived = ContinuousClock.now
     private let clock = ContinuousClock()
@@ -40,10 +43,17 @@ public actor Session {
     static let silenceWarning: Duration = .seconds(10)
     /// Give up when the initial sync does not finish within this time.
     static let syncTimeout: Duration = .seconds(20)
+    /// UDP pings are cheap and decide how fast voice falls back to TCP; send them more often.
+    static let udpPingInterval: Duration = .seconds(2)
 
     public init(configuration: SessionConfiguration) {
         self.configuration = configuration
-        (events, eventsContinuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
+        let (events, eventsContinuation) = AsyncStream.makeStream(of: SessionEvent.self, bufferingPolicy: .unbounded)
+        self.events = events
+        self.eventsContinuation = eventsContinuation
+        voice = VoiceTransport(packetHandler: configuration.voiceHandler) { route in
+            eventsContinuation.yield(.voiceRoute(route))
+        }
     }
 
     deinit {
@@ -77,6 +87,7 @@ public actor Session {
         lastReceived = clock.now
         receiveTask = Task { [weak self] in await self?.receiveLoop(channel) }
         pingTask = Task { [weak self] in await self?.pingLoop() }
+        udpPingTask = Task { [weak self] in await self?.udpPingLoop() }
 
         sendVersion()
         sendAuthenticate()
@@ -85,30 +96,6 @@ public actor Session {
     public func disconnect() {
         Self.log.notice("Disconnect requested by user")
         end(.userRequested)
-    }
-
-    public func joinChannel(_ channelID: ChannelID) {
-        guard let own = model.ownSession else { return }
-        var message = MumbleProto_UserState()
-        message.session = own
-        message.channelID = channelID
-        send(.userState, message)
-    }
-
-    public func setSelfMute(_ mute: Bool, deafen: Bool) {
-        guard let own = model.ownSession else { return }
-        var message = MumbleProto_UserState()
-        message.session = own
-        message.selfMute = mute || deafen // deafened implies muted
-        message.selfDeaf = deafen
-        send(.userState, message)
-    }
-
-    public func sendTextMessage(_ text: String, toChannel channelID: ChannelID) {
-        var message = MumbleProto_TextMessage()
-        message.channelID = [channelID]
-        message.message = text
-        send(.textMessage, message)
     }
 
     // MARK: - Loops
@@ -160,7 +147,22 @@ public actor Session {
             }
             var ping = MumbleProto_Ping()
             ping.timestamp = timestamp()
+            voice.fillStatistics(&ping)
+            ping.tcpPackets = UInt32(clamping: tcpPings.count)
+            if !tcpPings.isEmpty {
+                ping.tcpPingAvg = Float(tcpPings.mean)
+                ping.tcpPingVar = Float(tcpPings.variance)
+            }
             send(.ping, ping)
+        }
+    }
+
+    private func udpPingLoop() async {
+        let voice = voice
+        while !Task.isCancelled, state.isActive {
+            try? await Task.sleep(for: Self.udpPingInterval)
+            guard state.isActive else { return }
+            voice.pingUDP()
         }
     }
 
@@ -242,13 +244,7 @@ public actor Session {
                 return true
 
             case .cryptSetup:
-                let message = try MumbleProto_CryptSetup(serializedBytes: frame.payload)
-                if message.hasKey, message.hasClientNonce, message.hasServerNonce {
-                    cryptParameters = CryptParameters(
-                        key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce
-                    )
-                }
-                // Resync requests (server nonce only) are handled once UDP exists (M3).
+                handleCryptSetup(try MumbleProto_CryptSetup(serializedBytes: frame.payload))
 
             case .textMessage:
                 let message = try MumbleProto_TextMessage(serializedBytes: frame.payload)
@@ -270,12 +266,14 @@ public actor Session {
                 let message = try MumbleProto_Ping(serializedBytes: frame.payload)
                 if message.hasTimestamp, message.timestamp <= timestamp() {
                     let latency = Duration.microseconds(Int64(timestamp() - message.timestamp))
+                    tcpPings.add(Double(timestamp() - message.timestamp) / 1000)
                     Self.log.debug("Ping \(latency.logMilliseconds, privacy: .public)")
                     emit(.latency(latency))
                 }
 
             case .udpTunnel:
-                // Voice through the TCP tunnel. Undecodable packets (e.g. old codecs) are dropped.
+                // Voice through the TCP tunnel (also while UDP is set up: the server answers on
+                // the route our last voice packet took). Undecodable packets are dropped.
                 if case .audio(let packet) = VoiceCodec.decode(frame.payload, as: voiceProtocol, direction: .serverToClient) {
                     configuration.voiceHandler?(packet)
                 }
@@ -292,28 +290,31 @@ public actor Session {
         return false
     }
 
+    private func handleCryptSetup(_ message: MumbleProto_CryptSetup) {
+        if message.hasKey, message.hasClientNonce, message.hasServerNonce {
+            // Initial key, or a re-key.
+            cryptParameters = CryptParameters(key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce)
+            if !configuration.allowsUDP {
+                Self.log.notice("UDP disabled; voice stays on TCP")
+            } else if let endpoints = channel?.endpoints {
+                voice.setUpUDP(
+                    key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce, endpoints: endpoints
+                )
+            }
+        } else if message.hasServerNonce {
+            // Answer to our resync request.
+            voice.resync(serverNonce: message.serverNonce)
+        } else if let nonce = voice.encryptNonce {
+            // The server lost sync with our packets and asks for our nonce.
+            var reply = MumbleProto_CryptSetup()
+            reply.clientNonce = nonce
+            send(.cryptSetup, reply)
+        }
+    }
+
     // MARK: - Sending
 
-    private func sendVersion() {
-        var message = MumbleProto_Version()
-        message.versionV1 = ProtocolVersion.client.v1
-        message.versionV2 = ProtocolVersion.client.v2
-        message.release = "Parley"
-        message.os = "macOS"
-        message.osVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        send(.version, message)
-    }
-
-    private func sendAuthenticate() {
-        var message = MumbleProto_Authenticate()
-        message.username = configuration.username
-        if !configuration.password.isEmpty { message.password = configuration.password }
-        message.tokens = configuration.accessTokens
-        message.opus = true
-        send(.authenticate, message)
-    }
-
-    private func send(_ type: MessageType, _ message: some SwiftProtobuf.Message) {
+    func send(_ type: MessageType, _ message: some SwiftProtobuf.Message) {
         guard let channel, state.isActive else { return }
         do {
             channel.send(try Frame(type, message))
@@ -346,6 +347,7 @@ public actor Session {
         setState(.disconnected(reason))
         voice.close()
         pingTask?.cancel()
+        udpPingTask?.cancel()
         receiveTask?.cancel()
         channel?.cancel()
         channel = nil
@@ -368,33 +370,5 @@ public actor Session {
     private func timestamp() -> UInt64 {
         let elapsed = clock.now - start
         return UInt64(elapsed.components.seconds) * 1_000_000 + UInt64(elapsed.components.attoseconds / 1_000_000_000_000)
-    }
-
-    private static func reason(for error: any Error) -> DisconnectReason {
-        switch error as? ControlChannelError {
-        case .untrustedCertificate(let info): .untrustedCertificate(info)
-        case .connectionFailed(let message): .connectionFailed(message)
-        case .closedByServer: .closedByServer
-        case .framing(let framing): .protocolError(String(describing: framing))
-        case .timedOut: .timedOut
-        case nil: .connectionFailed(error.localizedDescription)
-        }
-    }
-
-    private static func describe(_ message: MumbleProto_PermissionDenied) -> String {
-        if message.hasReason, !message.reason.isEmpty { return message.reason }
-        return switch message.type {
-        case .permission: "You don't have permission to do that."
-        case .channelName: "Invalid channel name."
-        case .textTooLong: "The message is too long."
-        case .temporaryChannel: "Not allowed in a temporary channel."
-        case .missingCertificate: "This requires a client certificate."
-        case .userName: "Invalid username."
-        case .channelFull: "The channel is full."
-        case .nestingLimit: "Channel nesting limit reached."
-        case .channelCountLimit: "Channel limit reached."
-        case .channelListenerLimit, .userListenerLimit: "Listener limit reached."
-        default: "Permission denied."
-        }
     }
 }

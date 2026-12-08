@@ -46,6 +46,9 @@ struct ServerView: View {
         if let latency = connection.latency {
             parts.append("\(Int(latency / .milliseconds(1))) ms")
         }
+        if connection.state == .connected {
+            parts.append("voice over \(connection.voiceRoute)")
+        }
         return parts.joined(separator: " · ")
     }
 

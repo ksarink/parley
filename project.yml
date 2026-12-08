@@ -29,6 +29,8 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      - path: THIRD_PARTY_NOTICES.txt
+        buildPhase: resources
     dependencies:
       - package: ParleyKit
         product: MumbleCore

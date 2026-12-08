@@ -3,6 +3,7 @@ import Foundation
 import Network
 import os
 import Security
+import Synchronization
 
 public enum ControlChannelError: Error, Sendable, Equatable {
     /// The server's certificate was rejected by the trust evaluator.
@@ -24,6 +25,10 @@ final class ControlChannel: @unchecked Sendable {
     /// Batches of frames, in order, one batch per socket read. Finishes with an error when
     /// the connection fails, or normally after `cancel()`.
     let frames: AsyncThrowingStream<[Frame], Error>
+
+    /// The resolved server address and our local address, once connected. UDP voice uses both.
+    var endpoints: (remote: NWEndpoint, local: NWEndpoint?)? { resolvedEndpoints.withLock { $0 } }
+    private let resolvedEndpoints = Mutex<(remote: NWEndpoint, local: NWEndpoint?)?>(nil)
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "parley.control-channel")
@@ -104,6 +109,10 @@ final class ControlChannel: @unchecked Sendable {
     private func handle(_ state: NWConnection.State) {
         switch state {
         case .ready:
+            if let remoteEndpoint = connection.currentPath?.remoteEndpoint {
+                let local = connection.currentPath?.localEndpoint
+                resolvedEndpoints.withLock { $0 = (remoteEndpoint, local) }
+            }
             let remote = connection.currentPath?.remoteEndpoint.map { "\($0)" } ?? "?"
             Self.log.notice("""
                 Connected to \(self.host, privacy: .public) at \(remote, privacy: .public) \

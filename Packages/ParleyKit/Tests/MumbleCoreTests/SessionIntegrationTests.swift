@@ -1,4 +1,5 @@
 import Foundation
+import MumbleProto
 import Testing
 @testable import MumbleCore
 
@@ -14,6 +15,7 @@ struct SessionIntegrationTests {
         port: UInt16,
         username: String,
         trust: any ServerTrustEvaluating = TrustAllServers(),
+        allowsUDP: Bool = true,
         voiceHandler: (@Sendable (AudioPacket) -> Void)? = nil
     ) -> Session {
         Session(configuration: SessionConfiguration(
@@ -21,14 +23,17 @@ struct SessionIntegrationTests {
             username: username,
             identity: nil,
             trust: trust,
-            voiceHandler: voiceHandler
+            voiceHandler: voiceHandler,
+            allowsUDP: allowsUDP
         ))
     }
 
     /// Connects a session that reports received voice packets on the returned stream.
-    private func connectListening(port: UInt16, username: String) async -> (Session, AsyncStream<AudioPacket>) {
+    private func connectListening(
+        port: UInt16, username: String, allowsUDP: Bool = true
+    ) async -> (Session, AsyncStream<AudioPacket>) {
         let (packets, continuation) = AsyncStream.makeStream(of: AudioPacket.self)
-        let session = makeSession(port: port, username: username) { continuation.yield($0) }
+        let session = makeSession(port: port, username: username, allowsUDP: allowsUDP) { continuation.yield($0) }
         Task { await session.connect() }
         let state = await waitFor(session) { $0 == .connected || !$0.isActive && $0 != .idle }
         #expect(state == .connected, "\(state)")
@@ -237,6 +242,74 @@ struct SessionIntegrationTests {
 
         await speaker.disconnect()
         await listener.disconnect()
+    }
+
+    /// Polls until voice uses `route`, or gives up after `timeout`.
+    private func waitForRoute(_ route: VoiceRoute, of session: Session, timeout: Duration = .seconds(8)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if session.voice.route == route { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return session.voice.route == route
+    }
+
+    /// Good UDP packets received so far, as reported in TCP pings.
+    private func goodUDPPackets(_ session: Session) -> UInt32 {
+        var ping = MumbleProto_Ping()
+        session.voice.fillStatistics(&ping)
+        return ping.good
+    }
+
+    @Test(arguments: servers.map(\.port))
+    func voiceMovesToUDPAndLoopsBack(port: UInt16) async throws {
+        let (session, packets) = await connectListening(port: port, username: "parley-udp-\(port)")
+        #expect(await waitForRoute(.udp, of: session), "UDP never confirmed")
+        let goodBefore = goodUDPPackets(session)
+
+        for index in 0..<5 {
+            let packet = AudioPacket(
+                targetOrContext: AudioPacket.serverLoopback, frameNumber: UInt64(index * 2),
+                opusData: Self.fakeOpus(index), isTerminator: index == 4
+            )
+            #expect(session.voice.send(packet))
+        }
+        let received = await collect(5, from: packets)
+        #expect(received.map(\.frameNumber) == [0, 2, 4, 6, 8])
+        #expect(received.map(\.opusData) == (0..<5).map(Self.fakeOpus))
+        // The echo came back over UDP (decrypted packets), not the TCP tunnel.
+        #expect(goodUDPPackets(session) >= goodBefore + 5)
+        await session.disconnect()
+    }
+
+    @Test(arguments: servers.map(\.port))
+    func voiceOverUDPReachesOtherUser(port: UInt16) async throws {
+        let (listener, packets) = await connectListening(port: port, username: "parley-udp-ear-\(port)")
+        let (speaker, _) = await connectListening(port: port, username: "parley-udp-mouth-\(port)")
+        #expect(await waitForRoute(.udp, of: listener))
+        #expect(await waitForRoute(.udp, of: speaker))
+
+        for index in 0..<3 {
+            let packet = AudioPacket(frameNumber: UInt64(index * 2), opusData: Self.fakeOpus(index), isTerminator: index == 2)
+            #expect(speaker.voice.send(packet))
+        }
+        let received = await collect(3, from: packets)
+        #expect(received.map(\.frameNumber) == [0, 2, 4])
+        #expect(received.map(\.opusData) == (0..<3).map(Self.fakeOpus))
+
+        await speaker.disconnect()
+        await listener.disconnect()
+    }
+
+    @Test func voiceStaysOnTCPWhenUDPIsOff() async throws {
+        let (session, packets) = await connectListening(port: 64739, username: "parley-tcp-only", allowsUDP: false)
+        try await Task.sleep(for: .seconds(5))
+        #expect(session.voice.route == .tcp)
+
+        let packet = AudioPacket(targetOrContext: AudioPacket.serverLoopback, frameNumber: 0, opusData: Self.fakeOpus(0))
+        #expect(session.voice.send(packet))
+        #expect(await collect(1, from: packets).count == 1)
+        await session.disconnect()
     }
 
     @Test func connectionRefusedIsAFailureNotAHang() async {

@@ -174,7 +174,6 @@ Parley/
 │  └─ Tests/
 ├─ Tools/
 │  ├─ vendor-c-libs.sh, generate-proto.sh
-│  ├─ crypt-vectors/              (M3) C++ harness generating OCB2 test vectors
 │  └─ test-server/                docker compose: mumble-server 1.4 + latest
 └─ PLAN.md
 ```
@@ -216,6 +215,14 @@ Each milestone ends with something runnable and tested.
 - UDP transport, UDP pings, TCP↔UDP switching, crypt resync
 - Stats (good/late/lost) in TCP pings
 - ✅ Exit: voice on UDP verified (server shows UDP), packet-loss simulation (Network Link Conditioner) → stays intelligible, fallback to TCP when UDP blocked
+- Status (2026-12-07): implemented. Crypto ported from upstream with its TestCrypt cases
+  (draft-krovetz-ocb-00 vectors, XEX\* attack, replay, IV recovery, tampering), so no C++
+  harness was needed. Route logic (`VoiceTransport`): start on TCP, switch to UDP when the
+  server answers an encrypted UDP ping, back to TCP after 6 s without valid UDP (UDP pings
+  every 2 s), and a ping through the TCP tunnel then makes the server answer over TCP too.
+  UDP binds to the TCP connection's local address (the server matches UDP by source IP).
+  Integration tests pass on 1.4 and latest. Open: manual check against a real server and
+  desktop Mumble, packet-loss run with Network Link Conditioner.
 
 ### M4 — Real app UI (1.5–2 weeks)
 - Server list with live ping/user count
@@ -239,7 +246,7 @@ Each milestone ends with something runnable and tested.
 - ✅ Exit: zero crashes in a week of team dogfooding
 
 ### M6 — Release (3–5 days)
-- App icon, name, About, licence notices (Opus BSD, speexdsp BSD, protobuf, Mumble protocol)
+- App icon, name, About, licence notices (done: THIRD_PARTY_NOTICES.txt, Help › Acknowledgements)
 - Developer ID signing, notarization, Sparkle appcast, DMG
 - ✅ Exit: v1.0 download
 

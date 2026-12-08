@@ -1,0 +1,50 @@
+import Foundation
+import MumbleProto
+
+/// Messages we send to the server.
+extension Session {
+    public func joinChannel(_ channelID: ChannelID) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.channelID = channelID
+        send(.userState, message)
+    }
+
+    public func setSelfMute(_ mute: Bool, deafen: Bool) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.selfMute = mute || deafen // deafened implies muted
+        message.selfDeaf = deafen
+        send(.userState, message)
+    }
+
+    public func sendTextMessage(_ text: String, toChannel channelID: ChannelID) {
+        var message = MumbleProto_TextMessage()
+        message.channelID = [channelID]
+        message.message = text
+        send(.textMessage, message)
+    }
+
+    // MARK: - Handshake
+
+    func sendVersion() {
+        var message = MumbleProto_Version()
+        message.versionV1 = ProtocolVersion.client.v1
+        message.versionV2 = ProtocolVersion.client.v2
+        message.release = "Parley"
+        message.os = "macOS"
+        message.osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        send(.version, message)
+    }
+
+    func sendAuthenticate() {
+        var message = MumbleProto_Authenticate()
+        message.username = configuration.username
+        if !configuration.password.isEmpty { message.password = configuration.password }
+        message.tokens = configuration.accessTokens
+        message.opus = true
+        send(.authenticate, message)
+    }
+}

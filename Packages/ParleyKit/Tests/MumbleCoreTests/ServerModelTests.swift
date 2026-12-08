@@ -47,6 +47,24 @@ struct ServerModelTests {
         #expect(model.ownUser?.name == "carol")
     }
 
+    /// Same order as desktop Mumble: case-insensitive by name, case decides only between
+    /// names that are otherwise equal (uppercase first), never the join order.
+    @Test func usersAreSortedLikeDesktopMumble() {
+        var model = syncedModel()
+        for (session, name) in [(20, "zed"), (21, "Anna"), (22, "anna"), (23, "Émile"), (24, "_bot"), (25, "Bob2"), (26, "bob10")] {
+            model.apply(user(UInt32(session), name: name, channel: 3))
+        }
+        #expect(model.users(in: 3).map(\.name) == ["_bot", "Anna", "anna", "bob10", "Bob2", "zed", "Émile"])
+    }
+
+    @Test func channelsWithEqualPositionAreSortedByName() {
+        var model = syncedModel()
+        model.apply(channel(4, parent: 2, name: "beta"))
+        model.apply(channel(5, parent: 2, name: "Alpha"))
+        model.apply(channel(6, parent: 2, name: "First", position: -1))
+        #expect(model.subchannels(of: 2).map(\.name) == ["First", "Alpha", "beta", "Squad A"])
+    }
+
     @Test func partialUpdatesKeepOtherFields() {
         var model = syncedModel()
         model.apply(user(10, selfMute: true))

@@ -71,5 +71,15 @@ Add `--debug` to also see ping round-trip times (only while streaming).
 
 ## Licences
 
-libopus and speexdsp are BSD-licensed (see `COPYING` in their source dirs).
-The Mumble protocol definitions are BSD-3-Clause (© The Mumble Developers).
+Third-party components and their licences:
+
+| Component | Licence | Licence file |
+|---|---|---|
+| Opus 1.5.2 | BSD 3-Clause | `Packages/ParleyKit/Sources/COpus/COPYING` |
+| Speex DSP 1.2.1 (jitter buffer) | BSD 3-Clause | `Packages/ParleyKit/Sources/CSpeexJitter/COPYING` |
+| Mumble protocol definitions, ports of `PacketDataStream` and `CryptStateOCB2` | BSD 3-Clause | `Packages/ParleyKit/Protos/LICENSE` |
+| swift-protobuf, swift-crypto (with BoringSSL), swift-certificates, swift-asn1 | Apache 2.0 | in each package |
+
+`THIRD_PARTY_NOTICES.txt` collects all of them. The app bundles it (Help › Acknowledgements),
+and the About window lists the components. After vendoring C libraries or updating Swift
+packages, regenerate it with `Tools/generate-notices.sh`.

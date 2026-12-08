@@ -11,6 +11,8 @@ final class ConnectionModel {
     private(set) var serverInfo = ServerInfo()
     private(set) var messages: [ChatMessage] = []
     private(set) var latency: Duration?
+    /// How voice travels: UDP when it works, otherwise the TCP tunnel.
+    private(set) var voiceRoute: VoiceRoute = .tcp
     /// Last permission error, shown briefly.
     var notice: String?
 
@@ -49,7 +51,7 @@ final class ConnectionModel {
         microphoneTest = audio.map(MicrophoneTest.init)
         var configuration = configuration
         if let mixer = audio?.mixer {
-            // Called serially from the session actor, as the mixer requires.
+            // Called from the session actor (TCP) and the UDP queue; the mixer is thread-safe.
             configuration.voiceHandler = { packet in
                 guard let sender = packet.senderSession else { return }
                 mixer.receive(
@@ -140,6 +142,7 @@ final class ConnectionModel {
         case .textMessage(let message): messages.append(message)
         case .permissionDenied(let text): notice = text
         case .latency(let latency): self.latency = latency
+        case .voiceRoute(let route): voiceRoute = route
         }
     }
 }
