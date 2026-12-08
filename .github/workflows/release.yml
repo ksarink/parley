@@ -15,11 +15,18 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-26   # generated protobuf code needs Swift 6.2+
+    # Parley needs Xcode 27 (Swift 6.4): GitHub's Xcode 27 image (macOS 27), with 27.2 chosen,
+    # the version Parley is developed with (the image's default is older).
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     # Its secrets (signing certificate, tap access) are only given to runs for v* tags.
     environment: release
     steps:
       - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
 
       - name: Version from the tag
         run: |
