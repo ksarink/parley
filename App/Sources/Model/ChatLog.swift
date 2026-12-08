@@ -1,14 +1,20 @@
 import Foundation
 import MumbleCore
+import MumbleRichText
 
 /// One line in the chat: a message, or something that happened (like desktop Mumble's log).
 enum ChatItem: Identifiable {
-    case message(ChatMessage)
+    /// With its HTML already parsed, so it isn't parsed again on every redraw.
+    case message(ChatMessage, RichText)
     case event(ChatEvent)
+
+    static func message(_ message: ChatMessage) -> ChatItem {
+        .message(message, RichText(html: message.html))
+    }
 
     var id: UUID {
         switch self {
-        case .message(let message): message.id
+        case .message(let message, _): message.id
         case .event(let event): event.id
         }
     }

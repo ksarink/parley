@@ -36,6 +36,8 @@ targets:
         product: MumbleCore
       - package: ParleyKit
         product: MumbleAudio
+      - package: ParleyKit
+        product: MumbleRichText
     entitlements:
       path: App/Parley.entitlements
       properties:

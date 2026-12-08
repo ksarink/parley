@@ -1,4 +1,5 @@
 import MumbleCore
+import MumbleRichText
 import SwiftUI
 
 /// Welcome text plus the chat of the current session.
@@ -12,16 +13,14 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        let welcome = HTMLText.plainText(connection.serverInfo.welcomeText)
-                        if !welcome.isEmpty {
-                            Text(welcome)
+                        if !connection.welcome.isEmpty {
+                            RichTextView(rich: connection.welcome)
                                 .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
                                 .padding(.bottom, 6)
                         }
                         ForEach(connection.chat) { item in
                             switch item {
-                            case .message(let message): MessageRow(message: message).id(item.id)
+                            case .message(let message, let rich): MessageRow(message: message, rich: rich).id(item.id)
                             case .event(let event): EventRow(event: event).id(item.id)
                             }
                         }
@@ -79,6 +78,7 @@ struct ChatView: View {
 
 private struct MessageRow: View {
     let message: ChatMessage
+    let rich: RichText
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -89,8 +89,7 @@ private struct MessageRow: View {
                 }
                 Text(message.date, style: .time).font(.caption).foregroundStyle(.tertiary)
             }
-            Text(HTMLText.plainText(message.html))
-                .textSelection(.enabled)
+            RichTextView(rich: rich)
         }
     }
 }

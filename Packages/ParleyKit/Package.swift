@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "MumbleCore", targets: ["MumbleCore"]),
         .library(name: "MumbleAudio", targets: ["MumbleAudio"]),
+        .library(name: "MumbleRichText", targets: ["MumbleRichText"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.42.1"),
@@ -68,9 +69,14 @@ let package = Package(
             dependencies: ["COpus", "COpusShim", "CSpeexJitter"]
         ),
 
+        /// Mumble's HTML (messages, comments, descriptions) → attributed text and images,
+        /// without WebKit and without loading anything from the network.
+        .target(name: "MumbleRichText"),
+
         // MARK: Tests
 
         .testTarget(name: "MumbleCoreTests", dependencies: ["MumbleCore"]),
         .testTarget(name: "MumbleAudioTests", dependencies: ["MumbleAudio"]),
+        .testTarget(name: "MumbleRichTextTests", dependencies: ["MumbleRichText"]),
     ]
 )

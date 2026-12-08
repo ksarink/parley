@@ -1,6 +1,7 @@
 import Foundation
 import MumbleAudio
 import MumbleCore
+import MumbleRichText
 import Observation
 import os
 import Synchronization
@@ -10,7 +11,13 @@ import Synchronization
 final class ConnectionModel {
     private(set) var state: SessionState = .idle
     private(set) var model = ServerModel()
-    private(set) var serverInfo = ServerInfo()
+    private(set) var serverInfo = ServerInfo() {
+        didSet {
+            if serverInfo.welcomeText != oldValue.welcomeText { welcome = RichText(html: serverInfo.welcomeText) }
+        }
+    }
+    /// The server's welcome message, parsed once.
+    private(set) var welcome = RichText(html: "")
     /// Chat messages and events, oldest first.
     private(set) var chat: [ChatItem] = []
     private(set) var latency: Duration?
@@ -147,18 +154,9 @@ final class ConnectionModel {
     /// Sets our comment from plain text (line breaks kept); empty removes it.
     func setOwnComment(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let html = Self.escapeHTML(trimmed)
+        let html = RichText.html(fromPlainText: trimmed)
         let session = session
         Task { await session.setOwnComment(html) }
-    }
-
-    /// Plain text as Mumble HTML: escaped so it isn't interpreted, line breaks as `<br>`.
-    static func escapeHTML(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\n", with: "<br>")
     }
 
     /// Fetches the channel's description if the server only sent its hash.
@@ -183,8 +181,8 @@ final class ConnectionModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let channelID = ownUser?.channelID else { return }
         let session = session
-        // Plain text: escape so the server/other clients don't interpret it as HTML.
-        let escaped = Self.escapeHTML(trimmed)
+        // Plain text: escaped so it isn't interpreted as HTML; URLs become links.
+        let escaped = RichText.html(fromPlainText: trimmed)
         Task { await session.sendTextMessage(escaped, toChannel: channelID) }
         if let own = ownUser {
             chat.append(.message(ChatMessage(

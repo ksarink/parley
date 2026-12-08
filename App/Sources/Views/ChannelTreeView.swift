@@ -1,4 +1,5 @@
 import MumbleCore
+import MumbleRichText
 import SwiftUI
 
 /// The channel tree with users, like desktop Mumble: everything expanded by default,
@@ -243,12 +244,18 @@ private struct LocalVolumeView: View {
 /// A comment or channel description as plain text, with a spinner while it is fetched.
 private struct CommentView: View {
     let title: String
-    let html: String
     let isLoading: Bool
+    private let rich: RichText
     /// Measured height of the whole text.
     @State private var textHeight: CGFloat = 0
 
     private static let maxTextHeight: CGFloat = 300
+
+    init(title: String, html: String, isLoading: Bool) {
+        self.title = title
+        self.isLoading = isLoading
+        rich = RichText(html: html)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -259,9 +266,7 @@ private struct CommentView: View {
                 // The popover takes the text's real height (measured, so it also grows when the
                 // text arrives after a fetch); beyond the maximum it scrolls.
                 ScrollView {
-                    Text(HTMLText.plainText(html))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    RichTextView(rich: rich, maxImageWidth: 288)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
                 }
