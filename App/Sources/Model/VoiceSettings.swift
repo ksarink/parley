@@ -5,6 +5,8 @@ import Foundation
 enum TransmitMode: String, CaseIterable, Identifiable {
     /// Only while the push-to-talk key or button is held.
     case pushToTalk
+    /// While the microphone hears speech (level above a threshold).
+    case voiceActivation
     /// Always (unless muted).
     case continuous
 
@@ -13,6 +15,7 @@ enum TransmitMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .pushToTalk: "Push to Talk"
+        case .voiceActivation: "Voice Activation"
         case .continuous: "Continuous"
         }
     }

@@ -320,7 +320,7 @@ extension ConnectionModel {
         // Not while recording a microphone test: that's just for us.
         let mayTalk = state == .connected && audio.hasMicrophone && !deafened && !(own?.isSilenced ?? true)
             && microphoneTest?.isRecording != true
-        let wantsToTalk = transmitMode == .continuous || isPushToTalkPressed
+        let wantsToTalk = transmitMode != .pushToTalk || isPushToTalkPressed
         let transmitting = mayTalk && wantsToTalk
         if transmitting != audio.capture.isTransmitting || (wantsToTalk && !mayTalk) {
             let testing = microphoneTest?.isRecording == true
@@ -330,6 +330,7 @@ extension ConnectionModel {
                 deafened \(deafened), silenced \(own?.isSilenced ?? true), testing \(testing)
                 """)
         }
+        audio.capture.usesVoiceActivation = transmitMode == .voiceActivation
         audio.capture.isTransmitting = transmitting
         audio.mixer.isDeafened = deafened
         refreshTalking()
@@ -339,7 +340,7 @@ extension ConnectionModel {
         guard audioAttached, let audio else { return }
         var now = audio.mixer.talkingSessions()
         now = now.filter { !MicrophoneTest.isPlaybackSession($0) }
-        if audio.capture.isTransmitting, let own = model.ownSession { now.insert(own) }
+        if audio.capture.isSending, let own = model.ownSession { now.insert(own) }
         if now != talking { talking = now }
     }
 

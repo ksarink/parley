@@ -37,15 +37,10 @@ private struct AudioSettingsTab: View {
 // MARK: - Shortcuts
 
 private struct ShortcutsTab: View {
-    @Environment(AppModel.self) private var appModel
     @State private var isTrusted = AXIsProcessTrusted()
 
     var body: some View {
-        @Bindable var appModel = appModel
         Form {
-            Picker("Transmit", selection: $appModel.transmitMode) {
-                ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
-            }
             LabeledContent("Push to Talk") {
                 Text(PushToTalkMonitor.keyName)
             }
@@ -64,7 +59,8 @@ private struct ShortcutsTab: View {
             } footer: {
                 Text("""
                     Push to talk in other apps needs Parley to be allowed under Privacy & Security › \
-                    Accessibility. Choosing another key comes in a later version.
+                    Accessibility. Choosing another key comes in a later version. The transmit mode \
+                    is under Audio.
                     """)
                 .font(.caption)
                 .foregroundStyle(.secondary)

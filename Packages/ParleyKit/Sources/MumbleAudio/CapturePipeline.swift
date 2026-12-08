@@ -26,6 +26,10 @@ public final class CapturePipeline: @unchecked Sendable {
     private let levelBits = Atomic<UInt32>(Float(-100).bitPattern)
     private let volumeBits = Atomic<UInt32>(Float(0).bitPattern)
     private let monitoring = Atomic<Bool>(false)
+    private let voiceActivationEnabled = Atomic<Bool>(false)
+    private let thresholdBits = Atomic<UInt32>(Float(-35).bitPattern)
+    private let voiceDetected = Atomic<Bool>(false)
+    private let sending = Atomic<Bool>(false)
 
     // Queue-confined state.
     private let queue = DispatchQueue(label: "parley.capture", qos: .userInteractive)
@@ -44,6 +48,7 @@ public final class CapturePipeline: @unchecked Sendable {
     private var peakLevel: Float = -100
     private var firstFrame: UInt64 = 0
     private var automaticGain = AutomaticGain()
+    private var gate = VoiceActivityGate()
     private var packetHandler: (@Sendable (EncodedVoice) -> Void)?
     private var monitorHandler: (@Sendable (EncodedVoice) -> Void)?
 
@@ -62,8 +67,9 @@ public final class CapturePipeline: @unchecked Sendable {
 
     // MARK: - Controls (any thread)
 
-    /// While true, audio is encoded and handed to the packet handler. Turning it off sends one
-    /// final packet marked as terminator.
+    /// While true, audio is encoded and handed to the packet handler (with voice activation:
+    /// only while speech is detected). Turning it off sends one final packet marked as
+    /// terminator.
     public var isTransmitting: Bool {
         get { transmitting.load(ordering: .relaxed) }
         set { transmitting.store(newValue, ordering: .relaxed) }
@@ -89,6 +95,25 @@ public final class CapturePipeline: @unchecked Sendable {
         get { monitoring.load(ordering: .relaxed) }
         set { monitoring.store(newValue, ordering: .relaxed) }
     }
+
+    /// Send only while the level is above `voiceActivationThreshold` (plus a short hold), instead
+    /// of all the time while `isTransmitting`.
+    public var usesVoiceActivation: Bool {
+        get { voiceActivationEnabled.load(ordering: .relaxed) }
+        set { voiceActivationEnabled.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Level in dBFS (as `level` reports it) that counts as speech for voice activation.
+    public var voiceActivationThreshold: Float {
+        get { Float(bitPattern: thresholdBits.load(ordering: .relaxed)) }
+        set { thresholdBits.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+
+    /// Whether voice activation currently hears speech (also when not transmitting).
+    public var isVoiceDetected: Bool { voiceDetected.load(ordering: .relaxed) }
+
+    /// Whether our voice is being sent right now.
+    public var isSending: Bool { sending.load(ordering: .relaxed) }
 
     /// Input level of the last 20 ms in dBFS (−100 … 0), after automatic gain and volume.
     public var level: Float { Float(bitPattern: levelBits.load(ordering: .relaxed)) }
@@ -139,6 +164,9 @@ public final class CapturePipeline: @unchecked Sendable {
     private func stopTimer() {
         timer?.cancel()
         timer = nil
+        gate.reset()
+        voiceDetected.store(false, ordering: .relaxed)
+        sending.store(false, ordering: .relaxed)
         // A transmission cut off here ends without terminator; receivers time out on their own.
         wasTransmitting = false
         wasMonitoring = false
@@ -207,7 +235,11 @@ public final class CapturePipeline: @unchecked Sendable {
         let decibels = meanSquare > 0 ? max(-100, 10 * log10(meanSquare)) : -100
         levelBits.store(decibels.bitPattern, ordering: .relaxed)
 
-        let transmit = transmitting.load(ordering: .relaxed)
+        gate.threshold = voiceActivationThreshold
+        let detected = gate.process(level: decibels, seconds: Float(chunk.count) / Float(OpusFormat.sampleRate))
+        voiceDetected.store(detected, ordering: .relaxed)
+        let transmit = transmitting.load(ordering: .relaxed) && (detected || !usesVoiceActivation)
+        sending.store(transmit, ordering: .relaxed)
         let monitor = monitoring.load(ordering: .relaxed)
         defer {
             wasTransmitting = transmit

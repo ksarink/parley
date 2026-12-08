@@ -33,9 +33,21 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(microphoneVolume, forKey: "MicrophoneVolume")
             audio?.capture.volume = microphoneVolume
+        audio?.capture.voiceActivationThreshold = Float(voiceActivationThreshold)
         }
     }
     /// Chosen microphone (`AudioDevice.id`); `nil` follows the system default.
+    /// Level (dBFS) above which voice activation sends.
+    var voiceActivationThreshold = UserDefaults.standard.object(forKey: "VoiceActivationThreshold") as? Double ?? -35 {
+        didSet {
+            UserDefaults.standard.set(voiceActivationThreshold, forKey: "VoiceActivationThreshold")
+            audio?.capture.voiceActivationThreshold = Float(voiceActivationThreshold)
+        }
+    }
+    static let voiceActivationRange: ClosedRange<Double> = -60...(-10)
+    /// Whether voice activation hears speech right now (for the meter).
+    var isVoiceDetected: Bool { audio?.capture.isVoiceDetected ?? false }
+
     var microphoneID = UserDefaults.standard.string(forKey: "Microphone") {
         didSet {
             UserDefaults.standard.set(microphoneID, forKey: "Microphone")

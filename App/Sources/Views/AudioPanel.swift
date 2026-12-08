@@ -61,10 +61,40 @@ struct MicrophoneSection: View {
                 step: 1, reset: 0, valueText: decibelText
             )
 
+            Picker("Transmit", selection: $appModel.transmitMode) {
+                ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("Level").font(.caption).foregroundStyle(.secondary)
                 TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
-                    LevelMeter(level: appModel.microphoneLevel)
+                    LevelMeter(
+                        level: appModel.microphoneLevel,
+                        threshold: usesVoiceActivation ? Float(appModel.voiceActivationThreshold) : nil,
+                        isSpeech: appModel.isVoiceDetected
+                    )
+                }
+            }
+
+            if usesVoiceActivation {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Activation Level")
+                        Spacer()
+                        Text("\(Int(appModel.voiceActivationThreshold)) dB").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appModel.voiceActivationThreshold, in: AppModel.voiceActivationRange, step: 1) {
+                        Text("Activation Level")
+                    } minimumValueLabel: {
+                        Text("Sensitive").font(.caption2)
+                    } maximumValueLabel: {
+                        Text("Loud").font(.caption2)
+                    }
+                    .labelsHidden()
+                    .onTapGesture(count: 2) { appModel.voiceActivationThreshold = -35 }
+                    Text("Parley sends while your voice reaches the line on the meter.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -83,6 +113,8 @@ struct MicrophoneSection: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    private var usesVoiceActivation: Bool { appModel.transmitMode == .voiceActivation }
 
     private var decibelText: String {
         let value = Int(appModel.microphoneVolume)
@@ -225,18 +257,26 @@ private struct MicrophoneTestButton: View {
 }
 
 /// Horizontal level bar: grey below speech, green for good speech levels, orange when loud.
+/// With voice activation, a line marks the threshold and the bar is green only while speech
+/// is detected.
 private struct LevelMeter: View {
     let level: Float
+    var threshold: Float?
+    var isSpeech = false
 
     var body: some View {
-        // −60 dBFS … 0 dBFS.
-        let fraction = CGFloat(max(0, min(1, (level + 60) / 60)))
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary)
                 Capsule()
                     .fill(color)
-                    .frame(width: geometry.size.width * fraction)
+                    .frame(width: geometry.size.width * Self.fraction(level))
+                if let threshold {
+                    Rectangle()
+                        .fill(.primary)
+                        .frame(width: 2, height: 12)
+                        .offset(x: geometry.size.width * Self.fraction(threshold) - 1)
+                }
             }
         }
         .frame(height: 8)
@@ -244,8 +284,16 @@ private struct LevelMeter: View {
         .accessibilityValue("\(Int(level)) dB")
     }
 
+    /// −60 dBFS … 0 dBFS.
+    private static func fraction(_ decibels: Float) -> CGFloat {
+        CGFloat(max(0, min(1, (decibels + 60) / 60)))
+    }
+
     private var color: Color {
-        switch level {
+        if threshold != nil {
+            return isSpeech ? (level < -8 ? .green : .orange) : .gray
+        }
+        return switch level {
         case ..<(-30): .gray
         case ..<(-8): .green
         default: .orange
