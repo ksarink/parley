@@ -252,6 +252,15 @@ Each milestone ends with something runnable and tested.
 ### M6 — Release (3–5 days)
 - App icon, name, About, licence notices (done: THIRD_PARTY_NOTICES.txt, Help › Acknowledgements)
 - Developer ID signing, notarization, Sparkle appcast, DMG
+- Paid Apple Developer Program needed from here ($99/year). Before that, a free Personal Team
+  in Xcode would already keep TCC permissions (Accessibility) across rebuilds on one Mac
+  - Cheaper options: one membership covers the whole team (only the publisher needs it);
+    fee waiver for nonprofits, accredited schools and government bodies; until release,
+    share unsigned builds (each user: System Settings › Privacy & Security › Open Anyway,
+    again after every update, no Sparkle) or let developers build from source
+- Certificate into the keychain (data-protection keychain, possible once signing is stable),
+  optionally synced via iCloud Keychain (`kSecAttrSynchronizable`); migrate the current
+  `identity.p12` from Application Support and keep Export/Import
 - ✅ Exit: v1.0 download
 
 **Total: ~7–9 weeks for one developer** (faster with AI pairing on M1–M4; M5 dogfooding time doesn't compress much).
