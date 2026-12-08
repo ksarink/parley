@@ -1,0 +1,73 @@
+# Xcode project definition. Generate with: xcodegen generate
+# The .xcodeproj is not committed; this file is the source of truth.
+name: Parley
+options:
+  bundleIdPrefix: com.example   # placeholder — set your own before release
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+
+packages:
+  ParleyKit:
+    path: Packages/ParleyKit
+
+targets:
+  Parley:
+    type: application
+    platform: macOS
+    sources:
+      - App/Sources
+      - App/Resources
+    dependencies:
+      - package: ParleyKit
+        product: MumbleCore
+      - package: ParleyKit
+        product: MumbleAudio
+    entitlements:
+      path: App/Parley.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Parley
+        LSApplicationCategoryType: public.app-category.social-networking
+        NSMicrophoneUsageDescription: Parley needs the microphone so you can talk to people on the server.
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.parley
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    postBuildScripts:
+      - name: SwiftLint
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          if command -v swiftlint >/dev/null; then
+            swiftlint lint --quiet --config "$SRCROOT/.swiftlint.yml" "$SRCROOT/App" "$SRCROOT/Packages/ParleyKit/Sources"
+          else
+            echo "warning: SwiftLint not installed (brew install swiftlint)"
+          fi
+
+schemes:
+  Parley:
+    build:
+      targets:
+        Parley: all
+    run:
+      config: Debug
+    test:
+      config: Debug

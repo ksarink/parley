@@ -1,0 +1,31 @@
+disabled_rules:
+  - trailing_comma   # trailing commas keep diffs clean
+
+excluded:
+  - Packages/ParleyKit/Sources/MumbleProto   # generated
+  - Packages/ParleyKit/Sources/COpus
+  - Packages/ParleyKit/Sources/CSpeexJitter
+  - Packages/ParleyKit/.build
+
+opt_in_rules:
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - empty_count
+  - first_where
+  - sorted_first_last
+
+# Stability rules: no crashing shortcuts in shipping code.
+force_unwrapping:
+  severity: error
+force_try:
+  severity: error
+force_cast:
+  severity: error
+implicitly_unwrapped_optional:
+  severity: error
+
+identifier_name:
+  excluded: [n, i, id, v1, v2, ok]
+line_length:
+  warning: 140
+  ignores_comments: true

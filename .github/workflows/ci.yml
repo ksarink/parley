@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-26   # generated protobuf code needs Swift 6.2+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package tests
+        working-directory: Packages/ParleyKit
+        run: swift test
+
+      - name: Lint
+        run: |
+          brew install swiftlint
+          swiftlint lint --strict
+
+      - name: Build app
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Parley.xcodeproj -scheme Parley -configuration Debug \
+            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build

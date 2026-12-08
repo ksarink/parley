@@ -1,0 +1,27 @@
+# Local Mumble servers for integration testing.
+#   docker compose -f Tools/test-server/docker-compose.yml up -d
+#
+#   legacy  → 1.4.x on port 64738  (legacy UDP voice format)
+#   current → latest on port 64739 (protobuf UDP voice format)
+services:
+  legacy:
+    image: mumblevoip/mumble-server:v1.4.230
+    ports:
+      - "64738:64738/tcp"
+      - "64738:64738/udp"
+    environment:
+      MUMBLE_SUPERUSER_PASSWORD: parley-dev
+      MUMBLE_CONFIG_WELCOMETEXT: "Parley test server (1.4)"
+    volumes:
+      - ./data/legacy:/data
+
+  current:
+    image: mumblevoip/mumble-server:latest
+    ports:
+      - "64739:64738/tcp"
+      - "64739:64738/udp"
+    environment:
+      MUMBLE_SUPERUSER_PASSWORD: parley-dev
+      MUMBLE_CONFIG_WELCOMETEXT: "Parley test server (latest)"
+    volumes:
+      - ./data/current:/data
