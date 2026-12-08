@@ -3,8 +3,14 @@ import SwiftUI
 
 @main
 struct ParleyApp: App {
-    @State private var appModel = AppModel()
+    @State private var appModel: AppModel
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    init() {
+        // Before anything reads the settings.
+        SettingsMigration.run()
+        _appModel = State(initialValue: AppModel())
+    }
 
     static let mainWindowID = "main"
 

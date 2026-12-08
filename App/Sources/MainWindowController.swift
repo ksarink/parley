@@ -133,7 +133,7 @@ struct MainWindowAccessor: NSViewRepresentable {
 /// Opening Parley again (Dock, Finder, Spotlight) brings the window back, also when it's
 /// hidden in the menu bar. Only one Parley runs: a second copy hands over and quits.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let showWindowNotification = Notification.Name("com.example.parley.showWindow")
+    private static let showWindowNotification = Notification.Name("de.flyingcodes.parley.showWindow")
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
