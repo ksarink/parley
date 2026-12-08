@@ -90,9 +90,16 @@ private struct UserRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: isTalking ? "person.wave.2.fill" : "person.fill")
-                .foregroundStyle(isTalking ? .green : isSelf ? Color.accentColor : .secondary)
-                .frame(width: 18)
+            // Always the symbol with waves, so the person never shifts; the waves are only
+            // visible while talking, and then the whole icon is green. Palette layers: person,
+            // then waves.
+            Image(systemName: "person.wave.2.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(
+                    isTalking ? Color.green : isSelf ? Color.accentColor : .secondary,
+                    isTalking ? Color.green : .clear
+                )
+                .frame(width: 22)
                 .accessibilityLabel(isTalking ? "Talking" : "")
             Text(user.name)
                 .fontWeight(isSelf ? .semibold : .regular)
