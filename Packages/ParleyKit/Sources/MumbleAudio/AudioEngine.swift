@@ -75,7 +75,10 @@ public final class AudioEngine {
         // Another start() may have finished while we waited for the permission prompt.
         guard !isRunning else { return }
         self.microphoneAllowed = microphoneAllowed
+        let started = ContinuousClock.now
         try startGraph(withInput: microphoneAllowed)
+        let milliseconds = (ContinuousClock.now - started) / .milliseconds(1)
+        Self.log.notice("Audio start took \(Int(milliseconds)) ms")
         observeConfigurationChanges()
     }
 

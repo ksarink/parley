@@ -72,6 +72,7 @@ final class AppModel {
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
+    let certificates = CertificateModel(store: IdentityStore())
     @ObservationIgnored private let chatNotifier = ChatNotifier()
     let localUsers = LocalUserSettings()
     /// Record-then-play check of your own voice; `nil` without audio.
@@ -88,6 +89,10 @@ final class AppModel {
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     /// The audio settings are open while no connection uses the engine: it runs for them.
     @ObservationIgnored private var isPreviewingAudio = false
+    /// Open audio settings views (popover, Settings window).
+    @ObservationIgnored private var audioPreviewers: Set<UUID> = []
+    @ObservationIgnored private var previewStartTask: Task<Void, Never>?
+    @ObservationIgnored private var previewStopTask: Task<Void, Never>?
 
     /// Waits before each reconnect attempt. Servers ban an address for 5 minutes after more than
     /// 10 connections within 2 minutes, counting successful ones too; this makes at most 6 in
@@ -170,28 +175,47 @@ final class AppModel {
         startConnection(configuration, restoring: nil)
     }
 
-    /// The audio settings opened: make sure the engine runs, so the level meter and the
-    /// microphone test work without a connection.
-    func beginAudioPreview() {
-        guard let audio, !audio.isRunning else { return }
+    /// An audio settings view opened (each view passes its own id): make sure the engine
+    /// runs, so the level meter and the microphone test work without a connection.
+    ///
+    /// Ids instead of a counter: SwiftUI doesn't always send onAppear/onDisappear in pairs
+    /// (Settings window tabs), and a counter that drifts stops audio under an open view.
+    func beginAudioPreview(_ id: UUID) {
+        audioPreviewers.insert(id)
+        Self.log.debug("Audio preview opened (\(self.audioPreviewers.count) open)")
+        previewStopTask?.cancel()
+        previewStopTask = nil
+        guard let audio, !audio.isRunning, previewStartTask == nil else { return }
         isPreviewingAudio = true
-        Task {
+        previewStartTask = Task {
             do {
                 try await audio.start()
             } catch {
                 Self.log.error("Audio preview failed: \(String(describing: error), privacy: .public)")
             }
+            previewStartTask = nil
             // Closed again while the microphone permission prompt was up.
-            if !self.isPreviewingAudio, self.connection?.audioAttached != true { audio.stop() }
+            if audioPreviewers.isEmpty, connection?.audioAttached != true {
+                isPreviewingAudio = false
+                audio.stop()
+            }
         }
     }
 
-    /// The audio settings closed: stop the engine again unless a connection uses it.
-    func endAudioPreview() {
+    /// An audio settings view closed. Once none is open, stop the engine shortly after
+    /// (unless a connection uses it); reopening within that time keeps it running.
+    func endAudioPreview(_ id: UUID) {
+        audioPreviewers.remove(id)
+        Self.log.debug("Audio preview closed (\(self.audioPreviewers.count) open)")
+        guard audioPreviewers.isEmpty else { return }
         microphoneTest?.cancel()
-        guard isPreviewingAudio else { return }
-        isPreviewingAudio = false
-        if connection?.audioAttached != true { audio?.stop() }
+        previewStopTask?.cancel()
+        previewStopTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, audioPreviewers.isEmpty, isPreviewingAudio, previewStartTask == nil else { return }
+            isPreviewingAudio = false
+            if connection?.audioAttached != true { audio?.stop() }
+        }
     }
 
     /// Disconnects, and stops any reconnect attempts.

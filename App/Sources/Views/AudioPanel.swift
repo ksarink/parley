@@ -6,6 +6,7 @@ import SwiftUI
 struct AudioButton: View {
     @Environment(AppModel.self) private var appModel
     @State private var isShown = false
+    @State private var previewID = UUID()
 
     var body: some View {
         Button {
@@ -20,9 +21,9 @@ struct AudioButton: View {
         }
         .onChange(of: isShown) { _, shown in
             if shown {
-                appModel.beginAudioPreview()
+                appModel.beginAudioPreview(previewID)
             } else {
-                appModel.endAudioPreview()
+                appModel.endAudioPreview(previewID)
             }
         }
     }
@@ -42,7 +43,7 @@ private struct AudioPanel: View {
 
 // MARK: - Microphone
 
-private struct MicrophoneSection: View {
+struct MicrophoneSection: View {
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
@@ -99,7 +100,7 @@ private struct MicrophoneSection: View {
 
 // MARK: - Output
 
-private struct OutputSection: View {
+struct OutputSection: View {
     @Environment(AppModel.self) private var appModel
 
     var body: some View {

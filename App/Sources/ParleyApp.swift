@@ -22,5 +22,10 @@ struct ParleyApp: App {
                 }
             }
         }
+
+        Settings {
+            SettingsView()
+                .environment(appModel)
+        }
     }
 }

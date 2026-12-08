@@ -67,4 +67,18 @@ struct IdentityStoreTests {
         #expect(imported.sha1Fingerprint == original.sha1Fingerprint)
         #expect(try destination.load()?.sha1Fingerprint == original.sha1Fingerprint)
     }
+
+    /// Desktop Mumble exports without a password by default; that must work both ways.
+    @Test func exportImportWithoutPassword() throws {
+        let source = temporaryStore()
+        let destination = temporaryStore()
+        defer {
+            try? source.delete()
+            try? destination.delete()
+        }
+        let original = try source.loadOrCreate(commonName: "parley-empty-password")
+        let exported = try #require(try source.exportPKCS12(password: ""))
+        let imported = try destination.importPKCS12(exported, password: "")
+        #expect(imported.sha1Fingerprint == original.sha1Fingerprint)
+    }
 }
