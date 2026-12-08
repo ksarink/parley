@@ -28,59 +28,61 @@ struct UserCommandIntegrationTests {
     /// PermissionDenied, which also proves the request was understood).
     @Test(arguments: SessionIntegrationTests.servers.map(\.port))
     func movingUsersNeedsPermission(port: UInt16) async throws {
-        let admin = Session(configuration: SessionConfiguration(
-            address: ServerAddress(host: "127.0.0.1", port: port),
-            username: "SuperUser", password: "parley-dev", identity: nil, trust: TrustAllServers()
-        ))
-        Task { await admin.connect() }
-        #expect(await eventually { await admin.state == .connected })
+        try await AdminLock.shared.withLock {
+            let admin = Session(configuration: SessionConfiguration(
+                address: ServerAddress(host: "127.0.0.1", port: port),
+                username: "SuperUser", password: "parley-dev", identity: nil, trust: TrustAllServers()
+            ))
+            Task { await admin.connect() }
+            #expect(await eventually { await admin.state == .connected })
 
-        // A permanent channel to move into (kept in the server's data volume between runs).
-        let channelName = "parley-move-test"
-        if await !admin.model.channels.values.contains(where: { $0.name == channelName }) {
-            var create = MumbleProto_ChannelState()
-            create.parent = ServerModel.rootChannelID
-            create.name = channelName
-            await admin.send(.channelState, create)
-        }
-        #expect(await eventually { await admin.model.channels.values.contains { $0.name == channelName } })
-        let channelID = try #require(await admin.model.channels.values.first { $0.name == channelName }?.id)
-
-        let mover = session(port: port, username: "parley-mover-\(port)")
-        let (denials, continuation) = AsyncStream.makeStream(of: String.self)
-        Task {
-            for await event in mover.events {
-                if case .permissionDenied(let text) = event { continuation.yield(text) }
+            // A permanent channel to move into (kept in the server's data volume between runs).
+            let channelName = "parley-move-test"
+            if await !admin.model.channels.values.contains(where: { $0.name == channelName }) {
+                var create = MumbleProto_ChannelState()
+                create.parent = ServerModel.rootChannelID
+                create.name = channelName
+                await admin.send(.channelState, create)
             }
+            #expect(await eventually { await admin.model.channels.values.contains { $0.name == channelName } })
+            let channelID = try #require(await admin.model.channels.values.first { $0.name == channelName }?.id)
+
+            let mover = session(port: port, username: "parley-mover-\(port)")
+            let (denials, continuation) = AsyncStream.makeStream(of: String.self)
+            Task {
+                for await event in mover.events {
+                    if case .permissionDenied(let text) = event { continuation.yield(text) }
+                }
+            }
+            Task { await mover.connect() }
+            #expect(await eventually { await mover.state == .connected })
+            let target = session(port: port, username: "parley-moved-\(port)")
+            Task { await target.connect() }
+            #expect(await eventually { await target.state == .connected })
+            let targetSession = try #require(await target.model.ownSession)
+            #expect(await eventually { await mover.model.users[targetSession] != nil })
+
+            // Not allowed for an unregistered user.
+            await mover.moveUser(targetSession, to: channelID)
+            let denial = await withTaskGroup(of: String?.self) { group in
+                group.addTask { await denials.first { _ in true } }
+                group.addTask { try? await Task.sleep(for: .seconds(5)); return nil }
+                let result = await group.next() ?? nil
+                group.cancelAll()
+                return result
+            }
+            #expect(denial != nil)
+            #expect(await target.model.ownUser?.channelID == ServerModel.rootChannelID)
+
+            // Allowed for SuperUser; everyone sees the move.
+            await admin.moveUser(targetSession, to: channelID)
+            #expect(await eventually { await target.model.ownUser?.channelID == channelID })
+            #expect(await eventually { await mover.model.users[targetSession]?.channelID == channelID })
+
+            await target.disconnect()
+            await mover.disconnect()
+            await admin.disconnect()
         }
-        Task { await mover.connect() }
-        #expect(await eventually { await mover.state == .connected })
-        let target = session(port: port, username: "parley-moved-\(port)")
-        Task { await target.connect() }
-        #expect(await eventually { await target.state == .connected })
-        let targetSession = try #require(await target.model.ownSession)
-        #expect(await eventually { await mover.model.users[targetSession] != nil })
-
-        // Not allowed for an unregistered user.
-        await mover.moveUser(targetSession, to: channelID)
-        let denial = await withTaskGroup(of: String?.self) { group in
-            group.addTask { await denials.first { _ in true } }
-            group.addTask { try? await Task.sleep(for: .seconds(5)); return nil }
-            let result = await group.next() ?? nil
-            group.cancelAll()
-            return result
-        }
-        #expect(denial != nil)
-        #expect(await target.model.ownUser?.channelID == ServerModel.rootChannelID)
-
-        // Allowed for SuperUser; everyone sees the move.
-        await admin.moveUser(targetSession, to: channelID)
-        #expect(await eventually { await target.model.ownUser?.channelID == channelID })
-        #expect(await eventually { await mover.model.users[targetSession]?.channelID == channelID })
-
-        await target.disconnect()
-        await mover.disconnect()
-        await admin.disconnect()
     }
 
     /// Long comments reach other clients only as a hash; RequestBlob fetches the text.
@@ -115,40 +117,42 @@ struct UserCommandIntegrationTests {
     /// Long channel descriptions reach clients only as a hash; RequestBlob fetches the text.
     @Test(arguments: SessionIntegrationTests.servers.map(\.port))
     func longChannelDescriptionIsFetchedOnRequest(port: UInt16) async throws {
-        let admin = Session(configuration: SessionConfiguration(
-            address: ServerAddress(host: "127.0.0.1", port: port),
-            username: "SuperUser", password: "parley-dev", identity: nil, trust: TrustAllServers()
-        ))
-        Task { await admin.connect() }
-        #expect(await eventually { await admin.state == .connected })
-        let channelName = "parley-description-test"
-        if await !admin.model.channels.values.contains(where: { $0.name == channelName }) {
-            var create = MumbleProto_ChannelState()
-            create.parent = ServerModel.rootChannelID
-            create.name = channelName
-            await admin.send(.channelState, create)
+        try await AdminLock.shared.withLock {
+            let admin = Session(configuration: SessionConfiguration(
+                address: ServerAddress(host: "127.0.0.1", port: port),
+                username: "SuperUser", password: "parley-dev", identity: nil, trust: TrustAllServers()
+            ))
+            Task { await admin.connect() }
+            #expect(await eventually { await admin.state == .connected })
+            let channelName = "parley-description-test"
+            if await !admin.model.channels.values.contains(where: { $0.name == channelName }) {
+                var create = MumbleProto_ChannelState()
+                create.parent = ServerModel.rootChannelID
+                create.name = channelName
+                await admin.send(.channelState, create)
+            }
+            #expect(await eventually { await admin.model.channels.values.contains { $0.name == channelName } })
+            let channelID = try #require(await admin.model.channels.values.first { $0.name == channelName }?.id)
+
+            // Unique per run, so the server really sends a new hash.
+            let description = "<p>Run \(UUID().uuidString): " + String(repeating: "A long description. ", count: 20) + "</p>"
+            var update = MumbleProto_ChannelState()
+            update.channelID = channelID
+            update.description_p = description
+            await admin.send(.channelState, update)
+            // Even the sender gets a long description back only as its hash.
+            #expect(await eventually { await admin.model.channels[channelID]?.hasUnfetchedDescription == true })
+
+            let reader = session(port: port, username: "parley-description-reader-\(port)")
+            Task { await reader.connect() }
+            #expect(await eventually { await reader.state == .connected })
+            #expect(await eventually { await reader.model.channels[channelID]?.hasUnfetchedDescription == true })
+
+            await reader.requestChannelDescriptions(of: [channelID])
+            #expect(await eventually { await reader.model.channels[channelID]?.description == description })
+
+            await reader.disconnect()
+            await admin.disconnect()
         }
-        #expect(await eventually { await admin.model.channels.values.contains { $0.name == channelName } })
-        let channelID = try #require(await admin.model.channels.values.first { $0.name == channelName }?.id)
-
-        // Unique per run, so the server really sends a new hash.
-        let description = "<p>Run \(UUID().uuidString): " + String(repeating: "A long description. ", count: 20) + "</p>"
-        var update = MumbleProto_ChannelState()
-        update.channelID = channelID
-        update.description_p = description
-        await admin.send(.channelState, update)
-        // Even the sender gets a long description back only as its hash.
-        #expect(await eventually { await admin.model.channels[channelID]?.hasUnfetchedDescription == true })
-
-        let reader = session(port: port, username: "parley-description-reader-\(port)")
-        Task { await reader.connect() }
-        #expect(await eventually { await reader.state == .connected })
-        #expect(await eventually { await reader.model.channels[channelID]?.hasUnfetchedDescription == true })
-
-        await reader.requestChannelDescriptions(of: [channelID])
-        #expect(await eventually { await reader.model.channels[channelID]?.description == description })
-
-        await reader.disconnect()
-        await admin.disconnect()
     }
 }

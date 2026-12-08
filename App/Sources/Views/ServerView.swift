@@ -4,6 +4,7 @@ import SwiftUI
 struct ServerView: View {
     let connection: ConnectionModel
     @Environment(AppModel.self) private var appModel
+    @State private var editsAccessTokens = false
 
     var body: some View {
         NavigationSplitView {
@@ -24,6 +25,11 @@ struct ServerView: View {
         .navigationTitle(connection.model.channels[ServerModel.rootChannelID]?.name ?? connection.address.host)
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
+        .sheet(isPresented: $editsAccessTokens) {
+            AccessTokensSheet(tokens: connection.accessTokens) { tokens in
+                connection.setAccessTokens(tokens)
+            }
+        }
         .overlay {
             if let reconnect = appModel.reconnect {
                 ReconnectOverlay(status: reconnect) { appModel.disconnect() }
@@ -76,6 +82,12 @@ struct ServerView: View {
             }
             .help("Transmit mode")
             AudioButton()
+            Button {
+                editsAccessTokens = true
+            } label: {
+                Label("Access Tokens", systemImage: "key")
+            }
+            .help("Access tokens: passwords for protected channels")
             Toggle(isOn: Binding(get: { own?.isSelfMuted ?? false }, set: { _ in connection.toggleSelfMute() })) {
                 Label("Mute", systemImage: own?.isSelfMuted == true ? "mic.slash.fill" : "mic.fill")
             }

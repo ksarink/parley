@@ -40,8 +40,14 @@ final class ConnectionModel {
     let address: ServerAddress
     /// Per-user volume and mute that only affect what we hear.
     let localUsers: LocalUserSettings
-    @ObservationIgnored private let localGains = LocalGains()
-    @ObservationIgnored private let session: Session
+    /// Channel passwords for this server.
+    let accessTokenStore: AccessTokenStore
+    /// Whether we connected with a client certificate (needed to register).
+    let hasCertificate: Bool
+    /// A locked channel the user tried to join: the UI asks for its password.
+    var passwordPrompt: ChannelID?
+    @ObservationIgnored let localGains = LocalGains()
+    @ObservationIgnored let session: Session
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private let audio: AudioEngine?
     /// Whether this connection currently owns the shared audio engine.
@@ -62,10 +68,12 @@ final class ConnectionModel {
     /// `audio` and `microphoneTest` are shared by all connections, but only one at a time uses them.
     init(
         configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?,
-        transmitMode: TransmitMode, localUsers: LocalUserSettings
+        transmitMode: TransmitMode, localUsers: LocalUserSettings, accessTokens: AccessTokenStore
     ) {
         address = configuration.address
         self.localUsers = localUsers
+        accessTokenStore = accessTokens
+        hasCertificate = configuration.identity != nil
         self.audio = audio
         self.transmitMode = transmitMode
         self.microphoneTest = microphoneTest
@@ -106,75 +114,28 @@ final class ConnectionModel {
         Task { await session.disconnect() }
     }
 
+    /// Joins a channel; for a locked one we can't enter, asks for its password first.
     func join(_ channelID: ChannelID) {
+        if let channel = model.channels[channelID], channel.isEnterRestricted, !channel.canEnter {
+            passwordPrompt = channelID
+            return
+        }
         let session = session
         Task { await session.joinChannel(channelID) }
     }
 
-    func toggleSelfMute() {
-        guard let own = ownUser else { return }
-        let mute = !own.isSelfMuted
-        // Unmuting also undeafens, as in desktop Mumble.
-        let deafen = mute ? own.isSelfDeafened : false
+    /// Adds `password` as an access token, then joins once the server lets us in (or tries
+    /// anyway after a moment, so a wrong password shows the server's refusal).
+    func join(_ channelID: ChannelID, password: String) {
+        setAccessTokens(accessTokens + [password])
         let session = session
-        Task { await session.setSelfMute(mute, deafen: deafen) }
-    }
-
-    func toggleSelfDeafen() {
-        guard let own = ownUser else { return }
-        let deafen = !own.isSelfDeafened
-        let session = session
-        Task { await session.setSelfMute(deafen || own.isSelfMuted, deafen: deafen) }
-    }
-
-    // MARK: Other users
-
-    /// Moves a user (or ourselves) to a channel, e.g. after dragging them there.
-    func move(_ userID: SessionID, to channelID: ChannelID) {
-        guard let user = model.users[userID], user.channelID != channelID,
-              model.channels[channelID] != nil else { return }
-        if userID == model.ownSession {
-            join(channelID)
-            return
+        Task { [weak self] in
+            for _ in 0..<20 {
+                if self?.model.channels[channelID]?.canEnter == true { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            await session.joinChannel(channelID)
         }
-        let session = session
-        Task { await session.moveUser(userID, to: channelID) }
-    }
-
-    func setLocalVolume(_ volume: Double, for user: User) {
-        localUsers.setVolume(volume, for: user)
-        updateLocalGains()
-    }
-
-    func setLocallyMuted(_ muted: Bool, for user: User) {
-        localUsers.setMuted(muted, for: user)
-        updateLocalGains()
-    }
-
-    /// Sets our comment from plain text (line breaks kept); empty removes it.
-    func setOwnComment(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let html = RichText.html(fromPlainText: trimmed)
-        let session = session
-        Task { await session.setOwnComment(html) }
-    }
-
-    /// Fetches the channel's description if the server only sent its hash.
-    func fetchDescription(of channel: Channel) {
-        guard channel.hasUnfetchedDescription else { return }
-        let session = session
-        Task { await session.requestChannelDescriptions(of: [channel.id]) }
-    }
-
-    /// Fetches the user's comment if the server only sent its hash.
-    func fetchComment(of user: User) {
-        guard user.hasUnfetchedComment else { return }
-        let session = session
-        Task { await session.requestComments(of: [user.id]) }
-    }
-
-    private func updateLocalGains() {
-        localGains.update(localUsers.gains(for: model.users.values))
     }
 
     func sendMessage(_ text: String) {

@@ -15,6 +15,16 @@ struct ChannelTreeView: View {
             }
         }
         .listStyle(.sidebar)
+        .sheet(item: Binding {
+            connection.passwordPrompt.flatMap { connection.model.channels[$0] }
+        } set: { connection.passwordPrompt = $0?.id }) { channel in
+            ChannelPasswordSheet(channel: channel) { password in
+                connection.passwordPrompt = nil
+                connection.join(channel.id, password: password)
+            } onCancel: {
+                connection.passwordPrompt = nil
+            }
+        }
     }
 }
 
@@ -89,6 +99,12 @@ private struct ChannelRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
+            if channel.isEnterRestricted {
+                Image(systemName: channel.canEnter ? "lock.open" : "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(channel.canEnter ? "Password protected; you have access" : "Password protected")
+            }
             if channel.hasDescription {
                 CommentBadge(
                     title: channel.displayName, html: channel.description,
@@ -111,6 +127,7 @@ private struct UserRow: View {
     @State private var showsVolume = false
     @State private var showsComment = false
     @State private var editsComment = false
+    @State private var confirmsRegistration = false
 
     private var isSelf: Bool { user.id == connection.model.ownSession }
     private var isTalking: Bool { connection.talking.contains(user.id) }
@@ -137,6 +154,15 @@ private struct UserRow: View {
         }
         .contentShape(.rect)
         .contextMenu { menu }
+        .confirmationDialog("Register “\(user.name)” on this server?", isPresented: $confirmsRegistration) {
+            Button("Register") { connection.registerSelf() }
+        } message: {
+            Text("""
+                The server reserves the name for you and recognises you by your certificate from \
+                now on, also for permissions. Keep a backup of the certificate (Settings › \
+                Certificate › Export): without it you can't log in as this user again.
+                """)
+        }
         .draggable(UserDrag.payload(for: user)) {
             Label(user.name, systemImage: "person.fill").padding(4)
         }
@@ -171,6 +197,11 @@ private struct UserRow: View {
             .disabled(!hasComment)
         if isSelf {
             Button(hasComment ? "Edit Comment…" : "Add Comment…") { editsComment = true }
+            if user.userID == nil {
+                Divider()
+                Button("Register…") { confirmsRegistration = true }
+                    .disabled(!connection.hasCertificate)
+            }
         }
     }
 
@@ -205,84 +236,6 @@ private struct UserRow: View {
     }
 }
 
-/// Slider for a user's volume as only we hear it.
-private struct LocalVolumeView: View {
-    let user: User
-    let connection: ConnectionModel
-
-    static func format(_ volume: Double) -> String {
-        volume == 0 ? "unchanged" : String(format: "%+.0f dB", volume)
-    }
-
-    var body: some View {
-        let volume = connection.localUsers.entry(for: user).volume
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Volume of \(user.name)").font(.headline)
-            Text("Only changes what you hear.").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                Slider(
-                    value: Binding { volume } set: { connection.setLocalVolume($0.rounded(), for: user) },
-                    in: LocalUserSettings.volumeRange
-                )
-                .accessibilityLabel("Volume")
-                .accessibilityValue(Self.format(volume))
-                Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-            }
-            HStack {
-                Text(Self.format(volume)).monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Button("Reset") { connection.setLocalVolume(0, for: user) }
-                    .disabled(volume == 0)
-            }
-        }
-        .padding()
-        .frame(width: 280)
-    }
-}
-
-/// A comment or channel description as plain text, with a spinner while it is fetched.
-private struct CommentView: View {
-    let title: String
-    let isLoading: Bool
-    private let rich: RichText
-    /// Measured height of the whole text.
-    @State private var textHeight: CGFloat = 0
-
-    private static let maxTextHeight: CGFloat = 300
-
-    init(title: String, html: String, isLoading: Bool) {
-        self.title = title
-        self.isLoading = isLoading
-        rich = RichText(html: html)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            if isLoading {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
-            } else {
-                // The popover takes the text's real height (measured, so it also grows when the
-                // text arrives after a fetch); beyond the maximum it scrolls.
-                ScrollView {
-                    RichTextView(rich: rich, maxImageWidth: 288)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(max(textHeight, 16), Self.maxTextHeight))
-            }
-        }
-        .padding()
-        .frame(width: 320)
-        // A popover inherits the environment of where it's attached: list rows limit text to
-        // one line, and the badges use a small font. Reset both so it looks the same everywhere.
-        .font(.body)
-        .lineLimit(nil)
-    }
-}
-
 /// Drag payload for a user in the tree: plain text with a prefix, so stray text dropped onto
 /// a channel is ignored.
 private enum UserDrag {
@@ -293,95 +246,5 @@ private enum UserDrag {
     static func session(from text: String) -> SessionID? {
         guard text.hasPrefix(prefix) else { return nil }
         return SessionID(text.dropFirst(prefix.count))
-    }
-}
-
-/// Our own comment as plain text. Formatting set in desktop Mumble becomes plain text.
-private struct EditCommentView: View {
-    let user: User
-    let connection: ConnectionModel
-    let onDone: () -> Void
-    @State private var text = ""
-    @State private var loaded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Your Comment").font(.headline)
-            Text("Everyone on the server can read it.").font(.caption).foregroundStyle(.secondary)
-            if user.hasUnfetchedComment && !loaded {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                TextEditor(text: $text)
-                    .font(.body)
-                    .frame(height: 120)
-                    .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(.background, in: .rect(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            }
-            HStack {
-                if !user.comment.isEmpty || user.commentHash != nil {
-                    Button("Remove", role: .destructive) {
-                        connection.setOwnComment("")
-                        onDone()
-                    }
-                }
-                Spacer()
-                Button("Cancel", role: .cancel, action: onDone)
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    connection.setOwnComment(text)
-                    onDone()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(user.hasUnfetchedComment && !loaded)
-            }
-        }
-        .padding()
-        .frame(width: 340)
-        .onAppear(perform: load)
-        .onChange(of: user.comment) { load() }
-    }
-
-    /// Fills the editor once the text is known (it may still be fetched from the server).
-    private func load() {
-        guard !loaded, !user.hasUnfetchedComment else { return }
-        text = HTMLText.plainText(user.comment)
-        loaded = true
-    }
-}
-
-/// Speech bubble for a user's comment or a channel's description; resting the mouse on it
-/// shows the text.
-private struct CommentBadge: View {
-    let title: String
-    let html: String
-    let isLoading: Bool
-    /// Called when the popover opens (to fetch the text if needed).
-    let onShow: () -> Void
-    @State private var isHovering = false
-    @State private var showsText = false
-
-    var body: some View {
-        Image(systemName: "text.bubble")
-            .foregroundStyle(.secondary)
-            .contentShape(.rect)
-            .onHover { hovering in
-                isHovering = hovering
-                guard hovering else {
-                    showsText = false
-                    return
-                }
-                // A short delay, like a tooltip, so moving the mouse across doesn't flash it.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    if isHovering { showsText = true }
-                }
-            }
-            .popover(isPresented: $showsText, arrowEdge: .trailing) {
-                CommentView(title: title, html: html, isLoading: isLoading)
-                    .onAppear(perform: onShow)
-            }
-            .accessibilityLabel(title)
     }
 }

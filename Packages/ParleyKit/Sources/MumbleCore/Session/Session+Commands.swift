@@ -38,6 +38,27 @@ extension Session {
         send(.userState, message)
     }
 
+    /// Registers our own user on the server under the current name, so the server recognises
+    /// us by our certificate from now on. Needs a client certificate and the SelfRegister
+    /// permission; the server answers with a `UserState` carrying our new user id, or with
+    /// PermissionDenied.
+    public func registerSelf() {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.userID = 0 // "register me"; the server assigns the real id
+        send(.userState, message)
+    }
+
+    /// Replaces the access tokens (channel passwords) for this connection. Mumble sends them
+    /// in an `Authenticate` message that carries only tokens; the server re-evaluates which
+    /// channels we may enter.
+    public func setAccessTokens(_ tokens: [String]) {
+        var message = MumbleProto_Authenticate()
+        message.tokens = tokens
+        send(.authenticate, message)
+    }
+
     /// Asks the server for the full comments of these users; they arrive as `UserState` updates.
     public func requestComments(of sessions: [SessionID]) {
         guard !sessions.isEmpty else { return }

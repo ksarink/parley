@@ -85,6 +85,7 @@ final class AppModel {
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
     let certificates = CertificateModel(store: IdentityStore())
+    let accessTokens = AccessTokenStore()
     @ObservationIgnored private let chatNotifier = ChatNotifier()
     let localUsers = LocalUserSettings()
     /// Record-then-play check of your own voice; `nil` without audio.
@@ -243,9 +244,12 @@ final class AppModel {
     }
 
     private func startConnection(_ configuration: SessionConfiguration, restoring restore: RestoreState?) {
+        var configuration = configuration
+        // Current tokens, also on reconnect (they may have changed during the last connection).
+        configuration.accessTokens = accessTokens.tokens(for: configuration.address)
         let connection = ConnectionModel(
             configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode,
-            localUsers: localUsers
+            localUsers: localUsers, accessTokens: accessTokens
         )
         connection.restore = restore
         connection.onStateChange = { [weak self, weak connection] state in
