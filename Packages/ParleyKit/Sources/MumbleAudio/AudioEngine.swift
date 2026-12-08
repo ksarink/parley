@@ -55,6 +55,7 @@ public final class AudioEngine {
 
     private var engine = AVAudioEngine()
     private var configurationTask: Task<Void, Never>?
+    private var restartCheck: Task<Void, Never>?
 
     private static let log = Logger(subsystem: "Parley", category: "Audio")
     private static let playbackFormat = AVAudioFormat(
@@ -81,6 +82,8 @@ public final class AudioEngine {
     public func stop() {
         configurationTask?.cancel()
         configurationTask = nil
+        restartCheck?.cancel()
+        restartCheck = nil
         stopGraph()
     }
 
@@ -175,6 +178,11 @@ public final class AudioEngine {
         if isRunning { Self.log.notice("Audio stopped") }
         capture.stop()
         if engine.isRunning { engine.stop() }
+        // Release it now, echo cancellation included. Kept until the next start, its teardown
+        // would overlap the new engine's setup, and the microphone would switch off and on
+        // several times (the menu bar indicator flickers). A fresh engine without any node
+        // accessed holds no audio resources.
+        engine = AVAudioEngine()
         isRunning = false
     }
 
@@ -199,7 +207,24 @@ public final class AudioEngine {
         configurationTask = Task { [weak self] in
             for await _ in notifications.map({ _ in () }) {
                 guard let self else { return }
-                Self.log.info("Audio configuration changed; restarting")
+                self.scheduleRestartCheck()
+            }
+        }
+    }
+
+    /// Echo cancellation reports a configuration change right after every start, and device
+    /// switches often send several in a row. Rebuilding each time switches the microphone off
+    /// and on (the menu bar indicator flickers), so wait for things to settle and only rebuild
+    /// if the engine really stopped.
+    private func scheduleRestartCheck() {
+        restartCheck?.cancel()
+        restartCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            if self.engine.isRunning {
+                Self.log.notice("Audio configuration changed; engine still running, keeping it")
+            } else {
+                Self.log.notice("Audio configuration changed; restarting")
                 self.restart()
             }
         }
