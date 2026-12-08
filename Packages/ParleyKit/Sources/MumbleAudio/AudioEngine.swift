@@ -34,12 +34,20 @@ public final class AudioEngine {
             restart()
         }
     }
-    /// UID of the microphone to use (`AudioInputDevice.id`); `nil` follows the system default.
+    /// UID of the microphone to use (`AudioDevice.id`); `nil` follows the system default.
     /// A device that isn't connected also means the default. Changing it restarts a running
     /// engine.
     public var inputDeviceUID: String? {
         didSet {
             guard inputDeviceUID != oldValue, isRunning else { return }
+            restart()
+        }
+    }
+    /// UID of the speakers or headphones to use; `nil` follows the system default. A device
+    /// that isn't connected also means the default. Changing it restarts a running engine.
+    public var outputDeviceUID: String? {
+        didSet {
+            guard outputDeviceUID != oldValue, isRunning else { return }
             restart()
         }
     }
@@ -96,6 +104,7 @@ public final class AudioEngine {
             }
         }
 
+        selectDevice(outputDeviceUID, on: engine.outputNode.audioUnit, element: 0, kind: "output")
         let source = Self.makeSourceNode(mixer: mixer, format: playbackFormat)
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: playbackFormat)
@@ -123,12 +132,13 @@ public final class AudioEngine {
         let input = engine.inputNode
         let voiceProcessing = voiceProcessing ?? usesVoiceProcessing
         capture.usesAutomaticGain = !voiceProcessing
-        selectInputDevice(of: input)
         if voiceProcessing {
+            // First: enabling it swaps the node's audio unit, which would forget a chosen device.
             try input.setVoiceProcessingEnabled(true)
             // Don't turn down other apps' audio while we're active.
             input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
+        selectDevice(inputDeviceUID, on: input.audioUnit, element: voiceProcessing ? 1 : 0, kind: "microphone")
         let format = input.outputFormat(forBus: 0)
         Self.log.notice("""
             Microphone format: \(format.sampleRate, privacy: .public) Hz, \(format.channelCount) channel(s), \
@@ -143,19 +153,21 @@ public final class AudioEngine {
         return true
     }
 
-    /// Points the input node at the chosen microphone. Must happen before its format is read.
-    private func selectInputDevice(of input: AVAudioInputNode) {
-        guard let uid = inputDeviceUID else { return }
-        guard var deviceID = AudioDevices.deviceID(forUID: uid), let unit = input.audioUnit else {
-            Self.log.notice("Chosen microphone \(uid, privacy: .public) not connected; using the system default")
+    /// Points an I/O unit at the chosen device. Must happen before formats are read. With
+    /// voice processing, input and output share one unit: element 1 is the microphone side,
+    /// element 0 the speaker side.
+    private func selectDevice(_ uid: String?, on unit: AudioUnit?, element: AudioUnitElement, kind: String) {
+        guard let uid else { return }
+        guard var deviceID = AudioDevices.deviceID(forUID: uid), let unit else {
+            Self.log.notice("Chosen \(kind, privacy: .public) \(uid, privacy: .public) not connected; using the system default")
             return
         }
         let status = AudioUnitSetProperty(
-            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, element,
             &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size)
         )
         if status != noErr {
-            Self.log.error("Could not select microphone \(uid, privacy: .public): OSStatus \(status)")
+            Self.log.error("Could not select \(kind, privacy: .public) \(uid, privacy: .public): OSStatus \(status)")
         }
     }
 
@@ -166,8 +178,8 @@ public final class AudioEngine {
         isRunning = false
     }
 
-    /// Rebuilds a running engine, e.g. when the chosen microphone was just plugged in.
-    public func reselectInput() {
+    /// Rebuilds a running engine, e.g. when a chosen device was just plugged in.
+    public func reselectDevices() {
         if isRunning { restart() }
     }
 

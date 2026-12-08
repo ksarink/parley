@@ -18,19 +18,15 @@ final class AppModel {
         }
     }
 
-    /// Echo cancellation via Apple's voice processing. Off by default because macOS then turns
-    /// down other apps' audio.
-    var echoCancellation = UserDefaults.standard.bool(forKey: "EchoCancellation") {
+    /// When to use Apple's echo cancellation (voice processing).
+    var echoCancellation = EchoCancellationMode.load() {
         didSet {
-            UserDefaults.standard.set(echoCancellation, forKey: "EchoCancellation")
-            audio?.usesVoiceProcessing = echoCancellation
-        audio?.capture.volume = microphoneVolume
-        audio?.inputDeviceUID = microphoneID
-        AudioDevices.observeChanges { [weak self] in
-            MainActor.assumeIsolated { self?.microphonesChanged() }
-        }
+            echoCancellation.save()
+            updateVoiceProcessing()
         }
     }
+    /// Whether echo cancellation is on right now (`automatic` decides by the output device).
+    private(set) var isEchoCancelling = false
 
     /// Extra microphone volume in dB, on top of the automatic gain.
     var microphoneVolume = UserDefaults.standard.float(forKey: "MicrophoneVolume") {
@@ -39,7 +35,7 @@ final class AppModel {
             audio?.capture.volume = microphoneVolume
         }
     }
-    /// Chosen microphone (`AudioInputDevice.id`); `nil` follows the system default.
+    /// Chosen microphone (`AudioDevice.id`); `nil` follows the system default.
     var microphoneID = UserDefaults.standard.string(forKey: "Microphone") {
         didSet {
             UserDefaults.standard.set(microphoneID, forKey: "Microphone")
@@ -47,9 +43,30 @@ final class AppModel {
         }
     }
     /// Connected microphones, kept up to date.
-    private(set) var microphones = AudioDevices.inputs()
-    private(set) var defaultMicrophone = AudioDevices.defaultInput()
+    private(set) var microphones = AudioDevices.devices(.input)
+    private(set) var defaultMicrophone = AudioDevices.defaultDevice(.input)
 
+    /// Chosen speakers or headphones; `nil` follows the system default.
+    var outputID = UserDefaults.standard.string(forKey: "Output") {
+        didSet {
+            UserDefaults.standard.set(outputID, forKey: "Output")
+            audio?.outputDeviceUID = outputID
+            updateVoiceProcessing()
+        }
+    }
+    /// Connected outputs, kept up to date.
+    private(set) var outputs = AudioDevices.devices(.output)
+    private(set) var defaultOutput = AudioDevices.defaultDevice(.output)
+
+    /// Volume of other people, in percent (100 = unchanged).
+    var outputVolume = UserDefaults.standard.object(forKey: "OutputVolume") as? Double ?? 100 {
+        didSet {
+            UserDefaults.standard.set(outputVolume, forKey: "OutputVolume")
+            audio?.mixer.volume = Float(outputVolume / 100)
+        }
+    }
+
+    static let outputVolumeRange: ClosedRange<Double> = 0...200
     static let microphoneVolumeRange: ClosedRange<Float> = -12...18
 
     @ObservationIgnored let trustStore = TrustOnFirstUseStore()
@@ -67,20 +84,46 @@ final class AppModel {
     private static let log = Logger(subsystem: "Parley", category: "Session")
 
     init() {
-        audio?.usesVoiceProcessing = echoCancellation
+        audio?.capture.volume = microphoneVolume
+        audio?.inputDeviceUID = microphoneID
+        audio?.outputDeviceUID = outputID
+        audio?.mixer.volume = Float(outputVolume / 100)
+        updateVoiceProcessing()
+        AudioDevices.observeChanges { [weak self] in
+            MainActor.assumeIsolated { self?.devicesChanged() }
+        }
         pushToTalk = PushToTalkMonitor { [weak self] pressed in
             self?.connection?.isPushToTalkPressed = pressed
         }
     }
 
-    private func microphonesChanged() {
-        let wasAvailable = microphones.contains { $0.id == microphoneID }
-        microphones = AudioDevices.inputs()
-        defaultMicrophone = AudioDevices.defaultInput()
-        // The chosen microphone came back: switch to it (it was using the default meanwhile).
-        if let microphoneID, !wasAvailable, microphones.contains(where: { $0.id == microphoneID }) {
-            audio?.reselectInput()
+    private func devicesChanged() {
+        let microphoneWasAvailable = microphones.contains { $0.id == microphoneID }
+        let outputWasAvailable = outputs.contains { $0.id == outputID }
+        microphones = AudioDevices.devices(.input)
+        defaultMicrophone = AudioDevices.defaultDevice(.input)
+        outputs = AudioDevices.devices(.output)
+        defaultOutput = AudioDevices.defaultDevice(.output)
+        // A chosen device came back: switch to it (the default was used meanwhile).
+        let microphoneReturned = microphoneID != nil && !microphoneWasAvailable
+            && microphones.contains { $0.id == microphoneID }
+        let outputReturned = outputID != nil && !outputWasAvailable && outputs.contains { $0.id == outputID }
+        if microphoneReturned || outputReturned { audio?.reselectDevices() }
+        updateVoiceProcessing()
+    }
+
+    /// Turns echo cancellation on or off for the current setting and output device.
+    private func updateVoiceProcessing() {
+        let enabled = switch echoCancellation {
+        case .always: true
+        case .never: false
+        case .automatic: AudioDevices.outputCausesEcho(outputID)
         }
+        isEchoCancelling = enabled
+        guard let audio, audio.usesVoiceProcessing != enabled else { return }
+        audio.usesVoiceProcessing = enabled
+        let mode = echoCancellation.rawValue
+        Self.log.notice("Echo cancellation \(enabled ? "on" : "off", privacy: .public) (setting: \(mode, privacy: .public))")
     }
 
     /// Connects with the given form values. Creates the client certificate on first use.

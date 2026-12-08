@@ -28,6 +28,42 @@ enum TransmitMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// When to use Apple's echo cancellation. It also suppresses background noise, but makes
+/// macOS turn down other apps' audio a little, so it is only on when needed by default.
+enum EchoCancellationMode: String, CaseIterable, Identifiable {
+    /// On for built-in or display speakers, off for headphones.
+    case automatic
+    /// Always on.
+    case always
+    /// Always off.
+    case never
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .always: "On"
+        case .never: "Off"
+        }
+    }
+
+    private static let defaultsKey = "EchoCancellationMode"
+
+    static func load() -> EchoCancellationMode {
+        let defaults = UserDefaults.standard
+        if let mode = defaults.string(forKey: defaultsKey).flatMap(EchoCancellationMode.init(rawValue:)) {
+            return mode
+        }
+        // Earlier versions had an on/off switch; keep "on", turn "off" into automatic.
+        return defaults.bool(forKey: "EchoCancellation") ? .always : .automatic
+    }
+
+    func save() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
+
 /// Watches the push-to-talk key (Right Option).
 ///
 /// The local monitor works while Parley is the active app. The global monitor additionally

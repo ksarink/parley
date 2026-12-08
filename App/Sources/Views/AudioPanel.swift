@@ -1,0 +1,251 @@
+import AVFoundation
+import MumbleAudio
+import SwiftUI
+
+/// Toolbar button with the audio settings: microphone, output and echo cancellation.
+struct AudioButton: View {
+    let connection: ConnectionModel
+    @Environment(AppModel.self) private var appModel
+    @State private var isShown = false
+
+    var body: some View {
+        Button {
+            isShown.toggle()
+        } label: {
+            Label("Audio", systemImage: "slider.horizontal.3")
+        }
+        .help("Microphone, output and echo cancellation")
+        .popover(isPresented: $isShown, arrowEdge: .bottom) {
+            AudioPanel(connection: connection)
+                .environment(appModel)
+        }
+        .onChange(of: isShown) { _, shown in
+            if !shown { connection.microphoneTest?.cancel() }
+        }
+    }
+}
+
+private struct AudioPanel: View {
+    let connection: ConnectionModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            MicrophoneSection(connection: connection)
+            Divider()
+            OutputSection()
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+}
+
+// MARK: - Microphone
+
+private struct MicrophoneSection: View {
+    @Bindable var connection: ConnectionModel
+    @Environment(AppModel.self) private var appModel
+
+    var body: some View {
+        @Bindable var appModel = appModel
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Microphone").font(.headline)
+            DevicePicker(
+                title: "Microphone", selection: $appModel.microphoneID,
+                devices: appModel.microphones, systemDefault: appModel.defaultMicrophone
+            )
+
+            VolumeSlider(
+                value: Binding { Double(appModel.microphoneVolume) } set: { appModel.microphoneVolume = Float($0) },
+                range: Double(AppModel.microphoneVolumeRange.lowerBound)...Double(AppModel.microphoneVolumeRange.upperBound),
+                step: 1, reset: 0, valueText: decibelText
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Level").font(.caption).foregroundStyle(.secondary)
+                TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
+                    LevelMeter(level: connection.microphoneLevel)
+                }
+            }
+
+            if appModel.isEchoCancelling {
+                // Voice Isolation etc. only exist while Apple's voice processing runs.
+                Button("Microphone Mode…") {
+                    AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+                }
+                .help("Voice Isolation filters out background noise (macOS Control Center)")
+            }
+
+            MicrophoneTestButton(test: connection.microphoneTest)
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var decibelText: String {
+        let value = Int(appModel.microphoneVolume)
+        return value > 0 ? "+\(value) dB" : "\(value) dB"
+    }
+
+    private var hint: String {
+        if connection.ownUser?.isSelfDeafened == true { return "You are deafened, so you won't hear the test." }
+        return """
+            Records 5 seconds, then plays them back as others hear you. Speech should mostly \
+            reach the green part of the meter. Double-click a slider to reset it.
+            """
+    }
+}
+
+// MARK: - Output
+
+private struct OutputSection: View {
+    @Environment(AppModel.self) private var appModel
+
+    var body: some View {
+        @Bindable var appModel = appModel
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Output").font(.headline)
+            DevicePicker(
+                title: "Output", selection: $appModel.outputID,
+                devices: appModel.outputs, systemDefault: appModel.defaultOutput
+            )
+
+            VolumeSlider(
+                value: $appModel.outputVolume, range: AppModel.outputVolumeRange,
+                step: 5, reset: 100, valueText: "\(Int(appModel.outputVolume)) %"
+            )
+
+            Picker("Echo Cancellation", selection: $appModel.echoCancellation) {
+                ForEach(EchoCancellationMode.allCases) { Text($0.title).tag($0) }
+            }
+            Text(echoHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var echoHint: String {
+        let state = appModel.isEchoCancelling ? "On" : "Off"
+        let reason = switch appModel.echoCancellation {
+        case .automatic where appModel.isEchoCancelling: "your speakers can reach the microphone."
+        case .automatic: "headphones don't echo."
+        case .always, .never: "set by you."
+        }
+        return """
+            \(state) now: \(reason) Removes your speakers' sound and background noise from \
+            your microphone, but lowers other apps' volume a little.
+            """
+    }
+}
+
+// MARK: - Shared controls
+
+/// "System Default (name)", then every device, then the chosen one if it's unplugged.
+private struct DevicePicker: View {
+    let title: String
+    @Binding var selection: String?
+    let devices: [AudioDevice]
+    let systemDefault: AudioDevice?
+
+    var body: some View {
+        Picker(title, selection: $selection) {
+            Text(systemDefault.map { "System Default (\($0.name))" } ?? "System Default").tag(String?.none)
+            Divider()
+            ForEach(devices) { device in
+                Text(device.name).tag(Optional(device.id))
+            }
+            if let chosen = selection, !devices.contains(where: { $0.id == chosen }) {
+                Text("Not Connected").tag(Optional(chosen))
+            }
+        }
+    }
+}
+
+/// Volume slider with its value; double-click resets it.
+private struct VolumeSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let reset: Double
+    let valueText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Volume")
+                Spacer()
+                Text(valueText).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: $value, in: range, step: step) {
+                Text("Volume")
+            } minimumValueLabel: {
+                Image(systemName: "speaker.fill")
+            } maximumValueLabel: {
+                Image(systemName: "speaker.wave.3.fill")
+            }
+            .labelsHidden()
+            .onTapGesture(count: 2) { value = reset }
+        }
+    }
+}
+
+private struct MicrophoneTestButton: View {
+    let test: MicrophoneTest?
+
+    var body: some View {
+        if let test {
+            switch test.phase {
+            case .idle:
+                Button("Test Microphone", systemImage: "record.circle") { test.start() }
+            case .recording(let until):
+                HStack {
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let seconds = max(0, Int(until.timeIntervalSince(context.date).rounded(.up)))
+                        Text("Speak now… \(seconds) s").monospacedDigit()
+                    }
+                    Spacer()
+                    Button("Stop") { test.cancel() }
+                }
+            case .playing:
+                HStack {
+                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
+                    Text("Playing back…")
+                    Spacer()
+                    Button("Stop") { test.cancel() }
+                }
+            }
+        }
+    }
+}
+
+/// Horizontal level bar: grey below speech, green for good speech levels, orange when loud.
+private struct LevelMeter: View {
+    let level: Float
+
+    var body: some View {
+        // −60 dBFS … 0 dBFS.
+        let fraction = CGFloat(max(0, min(1, (level + 60) / 60)))
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule()
+                    .fill(color)
+                    .frame(width: geometry.size.width * fraction)
+            }
+        }
+        .frame(height: 8)
+        .accessibilityLabel("Microphone level")
+        .accessibilityValue("\(Int(level)) dB")
+    }
+
+    private var color: Color {
+        switch level {
+        case ..<(-30): .gray
+        case ..<(-8): .green
+        default: .orange
+        }
+    }
+}

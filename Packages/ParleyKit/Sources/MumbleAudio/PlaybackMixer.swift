@@ -3,9 +3,9 @@ import Synchronization
 
 /// Mixes the voices of all remote speakers.
 ///
-/// - `receive` is called by the network side, one packet at a time, from one serial context.
+/// - `receive` is called by the network side (TCP and UDP, possibly at the same time).
 /// - `render` is called by the real-time audio thread; it never allocates, locks or waits.
-/// - `talkingSessions` and `isDeafened` may be used from anywhere.
+/// - `talkingSessions`, `isDeafened` and `volume` may be used from anywhere.
 ///
 /// Holds a fixed set of `VoiceStream`s, assigned to speakers on demand and released by the
 /// render thread when a speaker has finished. More simultaneous speakers than streams are
@@ -13,6 +13,8 @@ import Synchronization
 public final class PlaybackMixer: Sendable {
     private let streams: [VoiceStream]
     private let deafened = Atomic<Bool>(false)
+    /// Linear output gain, as `Float` bits.
+    private let gain = Atomic<UInt32>(Float(1).bitPattern)
 
     private struct Assignments {
         var streamForSession: [UInt32: Int] = [:]
@@ -34,6 +36,13 @@ public final class PlaybackMixer: Sendable {
     public var isDeafened: Bool {
         get { deafened.load(ordering: .relaxed) }
         set { deafened.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Output volume as a linear factor (1 = unchanged, 2 = twice as loud). Loud voices are
+    /// limited rather than clipped.
+    public var volume: Float {
+        get { Float(bitPattern: gain.load(ordering: .relaxed)) }
+        set { gain.store(max(0, newValue).bitPattern, ordering: .relaxed) }
     }
 
     // MARK: - Network side
@@ -99,8 +108,9 @@ public final class PlaybackMixer: Sendable {
         if deafened.load(ordering: .relaxed) {
             output.update(repeating: 0, count: frameCount)
         } else {
+            let gain = Float(bitPattern: self.gain.load(ordering: .relaxed))
             for i in 0..<frameCount {
-                output[i] = min(1, max(-1, output[i]))
+                output[i] = min(1, max(-1, output[i] * gain))
             }
         }
     }

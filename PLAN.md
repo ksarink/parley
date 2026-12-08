@@ -221,8 +221,9 @@ Each milestone ends with something runnable and tested.
   server answers an encrypted UDP ping, back to TCP after 6 s without valid UDP (UDP pings
   every 2 s), and a ping through the TCP tunnel then makes the server answer over TCP too.
   UDP binds to the TCP connection's local address (the server matches UDP by source IP).
-  Integration tests pass on 1.4 and latest. Open: manual check against a real server and
-  desktop Mumble, packet-loss run with Network Link Conditioner.
+  Integration tests pass on 1.4 and latest. Real server (2026-12-08): both clients showed
+  voice over UDP, audio as clear as over TCP. Postponed: packet-loss run with Network Link
+  Conditioner, blocked-UDP fallback check.
 
 ### M4 — Real app UI (1.5–2 weeks)
 - Server list with live ping/user count
