@@ -235,6 +235,13 @@ struct AvatarHoverPreview: ViewModifier {
     @State private var isHovering = false
     @State private var showsPreview = false
 
+    /// Up to 256 pt for large avatars (sharp on Retina from 512 px); small ones stay at 128 pt so
+    /// they don't get blurry.
+    private var previewSide: CGFloat {
+        let pixels = image.representations.map(\.pixelsWide).max() ?? 0
+        return min(256, max(128, CGFloat(pixels) / 2))
+    }
+
     func body(content: Content) -> some View {
         content
             .contentShape(.circle)
@@ -255,8 +262,8 @@ struct AvatarHoverPreview: ViewModifier {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFill()
-                        .frame(width: 128, height: 128)
-                        .clipShape(.rect(cornerRadius: 10))
+                        .frame(width: previewSide, height: previewSide)
+                        .clipShape(.rect(cornerRadius: 12))
                     Text(name)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
