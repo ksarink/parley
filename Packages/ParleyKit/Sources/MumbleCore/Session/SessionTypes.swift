@@ -135,6 +135,8 @@ public struct ServerInfo: Sendable, Equatable {
     public var maxUsers: UInt32?
     public var allowsHTML = true
     public var messageLength: UInt32?
+    /// Negotiated TLS version and cipher suite, e.g. "TLS 1.3, TLS_AES_256_GCM_SHA384".
+    public var tls: String = ""
 
     public init() {}
 }
@@ -147,15 +149,24 @@ public struct ChatMessage: Sendable, Equatable, Identifiable {
     public let senderName: String
     public let channelIDs: [ChannelID]
     public let isPrivate: Bool
+    /// Sent to a channel and its subchannels.
+    public let isTree: Bool
+    /// For private messages we sent: who to.
+    public let recipients: [SessionID]
     /// HTML as sent by the server/client. The UI must sanitise before rendering.
     public let html: String
 
-    public init(date: Date, sender: SessionID?, senderName: String, channelIDs: [ChannelID], isPrivate: Bool, html: String) {
+    public init(
+        date: Date, sender: SessionID?, senderName: String, channelIDs: [ChannelID], isPrivate: Bool,
+        isTree: Bool = false, recipients: [SessionID] = [], html: String
+    ) {
         self.date = date
         self.sender = sender
         self.senderName = senderName
         self.channelIDs = channelIDs
         self.isPrivate = isPrivate
+        self.isTree = isTree
+        self.recipients = recipients
         self.html = html
     }
 }
@@ -173,6 +184,7 @@ public enum SessionEvent: Sendable {
     case serverInfo(ServerInfo)
     case textMessage(ChatMessage)
     case permissionDenied(String)
+    case userStatistics(UserStatistics)
     /// Round-trip time of the TCP control connection.
     case latency(Duration)
     /// Voice moved between UDP and the TCP tunnel.

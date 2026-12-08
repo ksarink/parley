@@ -51,6 +51,8 @@ public struct User: Identifiable, Sendable, Equatable {
     /// Hash of the comment, set when the server didn't send the text itself.
     public var commentHash: Data?
     public var certificateHash: String = ""
+    /// Has a picture (Mumble's "texture"); Parley doesn't show them, but admins can remove them.
+    public var hasAvatar = false
 
     public init(id: SessionID, name: String) {
         self.id = id
@@ -73,12 +75,30 @@ public struct ServerModel: Sendable, Equatable {
     public private(set) var users: [SessionID: User] = [:]
     /// Our own session id, known after `ServerSync`.
     public var ownSession: SessionID?
+    /// What we may do per channel, as far as the server told us (it is asked per channel).
+    public var permissions: [ChannelID: Permissions] = [:]
 
     public init() {}
 
     public static let rootChannelID: ChannelID = 0
 
     public var ownUser: User? { ownSession.flatMap { users[$0] } }
+
+    /// Whether we may do this in the channel. Server-wide permissions (kick, ban, …) are
+    /// those of the root channel.
+    ///
+    /// The server doesn't always answer for a new channel (it skips the answer when it thinks
+    /// we already know), so an unknown channel takes its nearest known parent's permissions:
+    /// ACLs normally inherit. Nothing known at all counts as no.
+    public func can(_ permission: Permissions, in channelID: ChannelID = rootChannelID) -> Bool {
+        var current: ChannelID? = channelID
+        var visited: Set<ChannelID> = []
+        while let id = current, visited.insert(id).inserted {
+            if let known = permissions[id] { return known.contains(permission) }
+            current = channels[id]?.parentID
+        }
+        return false
+    }
 
     // MARK: Applying messages
 
@@ -117,6 +137,14 @@ public struct ServerModel: Sendable, Equatable {
         removeChannel(message.channelID)
     }
 
+    public mutating func apply(_ message: MumbleProto_PermissionQuery) {
+        // A flush means the ACLs changed: everything we knew is stale.
+        if message.flush { permissions = [:] }
+        if message.hasChannelID, message.hasPermissions {
+            permissions[message.channelID] = Permissions(rawValue: message.permissions)
+        }
+    }
+
     public mutating func apply(_ message: MumbleProto_UserState) {
         guard message.hasSession else { return }
         let id = message.session
@@ -139,6 +167,8 @@ public struct ServerModel: Sendable, Equatable {
             if message.comment.isEmpty { user.commentHash = nil }
         }
         if message.hasHash { user.certificateHash = message.hash }
+        if message.hasTextureHash { user.hasAvatar = !message.textureHash.isEmpty }
+        if message.hasTexture { user.hasAvatar = !message.texture.isEmpty }
 
         users[id] = user
     }
@@ -185,6 +215,7 @@ public struct ServerModel: Sendable, Equatable {
             removeChannel(child.id)
         }
         channels[id] = nil
+        permissions[id] = nil
         for other in channels.keys {
             channels[other]?.links.remove(id)
         }

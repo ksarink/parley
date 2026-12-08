@@ -16,7 +16,7 @@ public actor Session {
     public nonisolated let voice: VoiceTransport
 
     public private(set) var state: SessionState = .idle
-    public private(set) var model = ServerModel()
+    public internal(set) var model = ServerModel()
     public private(set) var serverInfo = ServerInfo()
     public private(set) var cryptParameters: CryptParameters?
     /// Voice packet format, from the lower of the server's and our protocol version.
@@ -28,6 +28,8 @@ public actor Session {
     private var pingTask: Task<Void, Never>?
     private var udpPingTask: Task<Void, Never>?
     private var tcpPings = RunningStatistics()
+    /// Callers waiting for a channel's ACL (see `fetchACL`), per channel.
+    var aclRequests: [ChannelID: [UUID: CheckedContinuation<MumbleProto_ACL?, Never>]] = [:]
     private var warnedAboutSilence = false
     private var lastReceived = ContinuousClock.now
     private let clock = ContinuousClock()
@@ -82,7 +84,9 @@ public actor Session {
         }
         guard state == .connecting else { return } // disconnected while connecting
 
-        Self.log.notice("TLS established with \(self.endpoint, privacy: .public); authenticating")
+        serverInfo.tls = channel.tlsDescription
+        let tls = serverInfo.tls
+        Self.log.notice("TLS established with \(self.endpoint, privacy: .public) (\(tls, privacy: .public)); authenticating")
         setState(.synchronizing)
         lastReceived = clock.now
         receiveTask = Task { [weak self] in await self?.receiveLoop(channel) }
@@ -199,17 +203,7 @@ public actor Session {
                 end(.rejected(RejectReason(message.type), message: message.reason))
 
             case .serverSync:
-                let message = try MumbleProto_ServerSync(serializedBytes: frame.payload)
-                model.ownSession = message.session
-                if message.hasMaxBandwidth { serverInfo.maxBandwidth = message.maxBandwidth }
-                if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
-                emit(.serverInfo(serverInfo))
-                if let channel { voice.open(channel: channel, format: voiceProtocol) }
-                Self.log.notice("""
-                    Connected as session \(message.session); max bandwidth \
-                    \(self.serverInfo.maxBandwidth.map(String.init) ?? "unlimited", privacy: .public)
-                    """)
-                setState(.connected)
+                handleServerSync(try MumbleProto_ServerSync(serializedBytes: frame.payload))
                 return true
 
             case .serverConfig:
@@ -222,7 +216,10 @@ public actor Session {
                 emit(.serverInfo(serverInfo))
 
             case .channelState:
-                model.apply(try MumbleProto_ChannelState(serializedBytes: frame.payload))
+                let message = try MumbleProto_ChannelState(serializedBytes: frame.payload)
+                let isNew = message.hasChannelID && model.channels[message.channelID] == nil
+                model.apply(message)
+                if isNew, state == .connected { queryPermissions(of: [message.channelID]) }
                 return true
 
             case .channelRemove:
@@ -255,6 +252,7 @@ public actor Session {
                     senderName: sender.flatMap { model.users[$0]?.name } ?? "Server",
                     channelIDs: message.channelID + message.treeID,
                     isPrivate: !message.session.isEmpty,
+                    isTree: !message.treeID.isEmpty,
                     html: message.message
                 )))
 
@@ -278,7 +276,10 @@ public actor Session {
                     configuration.voiceHandler?(packet)
                 }
 
-            case .codecVersion, .permissionQuery, .suggestConfig, .userStats, .acl, .banList,
+            case .permissionQuery, .acl, .userStats:
+                return try handleAdministration(type, frame.payload)
+
+            case .codecVersion, .suggestConfig, .banList,
                  .queryUsers, .contextAction, .contextActionModify, .userList, .voiceTarget, .requestBlob,
                  .pluginDataTransmission, .authenticate:
                 break // Not needed yet.
@@ -288,6 +289,23 @@ public actor Session {
             Self.log.error("Ignoring malformed \(String(describing: type), privacy: .public) message: \(detail, privacy: .public)")
         }
         return false
+    }
+
+    private func handleServerSync(_ message: MumbleProto_ServerSync) {
+        model.ownSession = message.session
+        if message.hasPermissions {
+            model.permissions[ServerModel.rootChannelID] = Permissions(rawValue: UInt32(truncatingIfNeeded: message.permissions))
+        }
+        if message.hasMaxBandwidth { serverInfo.maxBandwidth = message.maxBandwidth }
+        if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
+        emit(.serverInfo(serverInfo))
+        if let channel { voice.open(channel: channel, format: voiceProtocol) }
+        Self.log.notice("""
+            Connected as session \(message.session); max bandwidth \
+            \(self.serverInfo.maxBandwidth.map(String.init) ?? "unlimited", privacy: .public)
+            """)
+        setState(.connected)
+        queryPermissions(of: Array(model.channels.keys))
     }
 
     private func handleCryptSetup(_ message: MumbleProto_CryptSetup) {
@@ -358,6 +376,10 @@ public actor Session {
     private func updateVoicePermission() {
         let own = model.ownUser
         voice.setAllowed(own.map { !$0.isSilenced && !$0.isDeafened && !$0.isSelfDeafened } ?? false)
+    }
+
+    func emitUserStatistics(_ statistics: UserStatistics) {
+        emit(.userStatistics(statistics))
     }
 
     private func emit(_ event: SessionEvent) {

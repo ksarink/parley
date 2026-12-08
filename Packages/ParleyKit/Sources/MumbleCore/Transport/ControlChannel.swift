@@ -29,6 +29,9 @@ final class ControlChannel: @unchecked Sendable {
     /// The resolved server address and our local address, once connected. UDP voice uses both.
     var endpoints: (remote: NWEndpoint, local: NWEndpoint?)? { resolvedEndpoints.withLock { $0 } }
     private let resolvedEndpoints = Mutex<(remote: NWEndpoint, local: NWEndpoint?)?>(nil)
+    /// Negotiated TLS version and cipher suite, once connected.
+    var tlsDescription: String { negotiatedTLS.withLock { $0 } }
+    private let negotiatedTLS = Mutex("")
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "parley.control-channel")
@@ -112,6 +115,10 @@ final class ControlChannel: @unchecked Sendable {
             if let remoteEndpoint = connection.currentPath?.remoteEndpoint {
                 let local = connection.currentPath?.localEndpoint
                 resolvedEndpoints.withLock { $0 = (remoteEndpoint, local) }
+            }
+            if let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata {
+                let description = TLSDescription.describe(metadata.securityProtocolMetadata)
+                negotiatedTLS.withLock { $0 = description }
             }
             let remote = connection.currentPath?.remoteEndpoint.map { "\($0)" } ?? "?"
             Self.log.notice("""
