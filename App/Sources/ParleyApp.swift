@@ -5,8 +5,11 @@ import SwiftUI
 struct ParleyApp: App {
     @State private var appModel = AppModel()
 
+    static let mainWindowID = "main"
+
     var body: some Scene {
-        WindowGroup {
+        // One window: everything in it is about the one connection.
+        Window("Parley", id: Self.mainWindowID) {
             RootView()
                 .environment(appModel)
                 .frame(minWidth: 640, minHeight: 420)
@@ -26,6 +29,14 @@ struct ParleyApp: App {
         Settings {
             SettingsView()
                 .environment(appModel)
+        }
+
+        // Mute, deafen and status without the window; Parley keeps running when it's closed.
+        MenuBarExtra {
+            MenuBarMenu()
+                .environment(appModel)
+        } label: {
+            MenuBarLabel(appModel: appModel)
         }
     }
 }
