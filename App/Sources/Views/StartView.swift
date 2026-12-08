@@ -55,7 +55,10 @@ private struct ServerSidebar: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(servers.favorites) { server in
-                    ServerRow(server: server, isFavorite: true, status: appModel.serverStatus.status(of: server)) {
+                    ServerRow(
+                        server: server, isFavorite: true, status: appModel.serverStatus.status(of: server),
+                        certificate: appModel.serverStatus.certificate(of: server)
+                    ) {
                         servers.toggleFavorite(server)
                     }
                 }
@@ -64,7 +67,10 @@ private struct ServerSidebar: View {
             if !servers.recents.isEmpty {
                 Section("Recent") {
                     ForEach(servers.recents) { server in
-                        ServerRow(server: server, isFavorite: false, status: appModel.serverStatus.status(of: server)) {
+                        ServerRow(
+                            server: server, isFavorite: false, status: appModel.serverStatus.status(of: server),
+                            certificate: appModel.serverStatus.certificate(of: server)
+                        ) {
                             servers.toggleFavorite(server)
                         }
                     }
@@ -125,7 +131,10 @@ private struct ServerRow: View {
     let server: SavedServer
     let isFavorite: Bool
     let status: ServerStatusMonitor.Status?
+    let certificate: ServerCertificateDetails?
     let onToggleFavorite: () -> Void
+    @State private var isHovering = false
+    @State private var showsDetails = false
 
     var body: some View {
         HStack {
@@ -155,10 +164,35 @@ private struct ServerRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if let status { ServerStatusView(status: status) }
+            if let status {
+                // Resting the mouse here shows everything about the server, beside the row.
+                ServerStatusView(status: status, certificate: certificate)
+                    .contentShape(.rect)
+                    .onHover(perform: hover)
+            }
             FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
         }
         .padding(.vertical, 2)
+        .popover(isPresented: $showsDetails, arrowEdge: .trailing) {
+            ServerSummaryView(title: title, status: status, certificate: certificate)
+        }
+    }
+
+    private var title: String {
+        port.map { "\(server.host):\($0)" } ?? server.host
+    }
+
+    /// A short delay, like a tooltip, so moving the mouse across doesn't flash it.
+    private func hover(_ hovering: Bool) {
+        isHovering = hovering
+        guard hovering else {
+            showsDetails = false
+            return
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if isHovering { showsDetails = true }
+        }
     }
 
     /// Only shown when it isn't Mumble's default.
@@ -188,30 +222,46 @@ struct FavoriteToggle: View {
     }
 }
 
+/// Whether macOS trusts the server's certificate (e.g. Let's Encrypt) or not (self-signed:
+/// Parley asks before connecting). Checked before connecting.
+/// Whether macOS trusts the server's certificate: ordinary text colour when all is well,
+/// orange when not (e.g. self-signed), so only a problem stands out.
+private struct CertificateBadge: View {
+    let certificate: ServerCertificateDetails
+
+    var body: some View {
+        Image(systemName: certificate.isSystemTrusted ? "checkmark.shield.fill" : "shield.slash")
+            .foregroundStyle(certificate.isSystemTrusted ? Color.primary : .orange)
+            .accessibilityLabel(certificate.isSystemTrusted ? "Trusted certificate" : "Untrusted certificate")
+    }
+}
+
 /// Users and ping time from the server's UDP ping, or a hint that it didn't answer.
 private struct ServerStatusView: View {
     let status: ServerStatusMonitor.Status
+    let certificate: ServerCertificateDetails?
 
     var body: some View {
         switch status {
         case .reachable(let result):
             let milliseconds = Int((result.latency / .milliseconds(1)).rounded())
             VStack(alignment: .trailing, spacing: 1) {
-                Label("\(result.users)", systemImage: "person.fill")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(result.users > 0 ? .primary : .secondary)
+                HStack(spacing: 4) {
+                    if let certificate { CertificateBadge(certificate: certificate) }
+                    Label("\(result.users)", systemImage: "person.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(result.users > 0 ? .primary : .secondary)
+                }
                 Text("\(milliseconds) ms")
                     .foregroundStyle(milliseconds < 100 ? Color.secondary : milliseconds < 250 ? .orange : .red)
             }
             .font(.caption)
             .monospacedDigit()
             .fixedSize()
-            .help("Mumble \(result.version.description) · \(result.users) of \(result.maxUsers) users · ping \(milliseconds) ms")
         case .unreachable:
             Image(systemName: "exclamationmark.circle")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .help("No answer to ping: the server may be offline, or UDP is blocked on the way.")
                 .accessibilityLabel("No answer")
         }
     }

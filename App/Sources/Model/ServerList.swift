@@ -108,6 +108,13 @@ final class ServerStatusMonitor {
 
     /// Keyed by `key(_:)`; missing until the first ping finished.
     private(set) var statuses: [ServerAddress: Status] = [:]
+    /// Each server's certificate, keyed by `key(_:)`; missing until checked.
+    private(set) var certificates: [ServerAddress: ServerCertificateDetails] = [:]
+    @ObservationIgnored private var certificateChecked: [ServerAddress: ContinuousClock.Instant] = [:]
+
+    /// How often a server's certificate is checked again. Each check is a TCP connection,
+    /// which servers count towards their automatic ban, so not often.
+    static let certificateInterval: Duration = .seconds(30 * 60)
     @ObservationIgnored private var misses: [ServerAddress: Int] = [:]
 
     static let interval: Duration = .seconds(10)
@@ -116,9 +123,37 @@ final class ServerStatusMonitor {
         statuses[Self.key(ServerAddress(host: server.host, port: server.port))]
     }
 
-    /// Pings the servers now and every `interval` until the task is cancelled.
+    func certificate(of server: SavedServer) -> ServerCertificateDetails? {
+        certificates[Self.key(ServerAddress(host: server.host, port: server.port))]
+    }
+
+    /// Pings the servers now and every `interval`, and checks their certificates now and
+    /// every `certificateInterval`, until the task is cancelled.
     func run(for servers: [SavedServer]) async {
         let addresses = Set(servers.map { Self.key(ServerAddress(host: $0.host, port: $0.port)) })
+        async let certificateChecks: Void = checkCertificates(of: addresses)
+        await ping(addresses)
+        await certificateChecks
+    }
+
+    private func checkCertificates(of addresses: Set<ServerAddress>) async {
+        while !Task.isCancelled {
+            for address in addresses where !Task.isCancelled {
+                if let last = certificateChecked[address], ContinuousClock.now - last < Self.certificateInterval { continue }
+                // Only if the server answered its ping: no TCP connections to servers that are down.
+                guard case .reachable = statuses[address] else { continue }
+                certificateChecked[address] = .now
+                if let certificate = await CertificateProbe.check(address) {
+                    certificates[address] = certificate
+                }
+            }
+            // Soon again while servers wait for their first ping answer; rarely after that.
+            let waiting = addresses.contains { certificateChecked[$0] == nil }
+            try? await Task.sleep(for: .seconds(waiting ? 2 : 15))
+        }
+    }
+
+    private func ping(_ addresses: Set<ServerAddress>) async {
         while !Task.isCancelled {
             await withTaskGroup(of: (ServerAddress, ServerPingResult?).self) { group in
                 for address in addresses {
