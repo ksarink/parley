@@ -31,7 +31,8 @@ Reference sources (local):
 - Server certificate trust-on-first-use (TOFU) with fingerprint prompt
 
 ### Explicitly out of scope (maybe later)
-- ACL / group editing, server admin (kick/ban, registration management beyond self-register)
+- ACL / group editing, ban list editing, registration management beyond self-register
+  (kick/ban and simple channel passwords are in M4.5)
 - Plugins, positional audio, overlay
 - Whisper/shout targets (VoiceTarget) — v1.1 candidate
 - Channel listeners — v1.1 candidate
@@ -233,6 +234,22 @@ Each milestone ends with something runnable and tested.
 - Voice activation transmit mode (level threshold with hysteresis + hold, threshold slider with live meter)
 - Menu bar extra
 - ✅ Exit: daily-driveable by the team
+
+### M4.5 — More of desktop Mumble (1–1.5 weeks)
+- Private messages: to one user (from the user's context menu, shown as its own conversation
+  in the chat) and to a channel including its subchannels ("tree" message)
+- Channels: create (also temporary, where the server allows it), rename, edit description,
+  set or remove a password (the access-token ACL, like desktop Mumble), delete, move by drag
+  - Only offer what the server permits: `PermissionQuery` per channel, hide or disable the rest
+- Moderation (when permitted): kick and ban with a reason, server-mute / -deafen others,
+  priority speaker, reset someone's comment or avatar
+- Local nicknames: your own name for someone, only on this Mac, kept per server by the user's
+  certificate hash (falling back to the name). Shown next to the real name in a different
+  style (italic, tinted), in the tree and in the chat
+- Server info: server version and OS, connection (TLS version, cipher, certificate),
+  UDP or TCP voice, ping and packet loss, bandwidth, max users; per user: client version,
+  OS and ping (`UserStats`)
+- ✅ Exit: the team doesn't need desktop Mumble for these anymore
 
 ### M5 — Robustness (1–1.5 weeks)
 - Reconnect with backoff; sleep/wake; Wi-Fi ↔ Ethernet switching (`NWPathMonitor`)
