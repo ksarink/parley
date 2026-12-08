@@ -75,7 +75,7 @@ struct ServerView: View {
                 Label("Transmit Mode", systemImage: "waveform")
             }
             .help("Transmit mode")
-            AudioButton(connection: connection)
+            AudioButton()
             Toggle(isOn: Binding(get: { own?.isSelfMuted ?? false }, set: { _ in connection.toggleSelfMute() })) {
                 Label("Mute", systemImage: own?.isSelfMuted == true ? "mic.slash.fill" : "mic.fill")
             }

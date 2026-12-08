@@ -32,7 +32,8 @@ final class ConnectionModel {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private let audio: AudioEngine?
     /// Whether this connection currently owns the shared audio engine.
-    @ObservationIgnored private var audioAttached = false
+    /// Whether this connection currently drives the audio engine.
+    @ObservationIgnored private(set) var audioAttached = false
     @ObservationIgnored private var talkingTask: Task<Void, Never>?
 
     // MARK: Reconnect support
@@ -43,12 +44,12 @@ final class ConnectionModel {
     /// Whether this connection ever got fully connected.
     @ObservationIgnored private(set) var wasConnected = false
 
-    /// `audio` is shared by all connections, but only one at a time uses it.
-    init(configuration: SessionConfiguration, audio: AudioEngine?, transmitMode: TransmitMode) {
+    /// `audio` and `microphoneTest` are shared by all connections, but only one at a time uses them.
+    init(configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?, transmitMode: TransmitMode) {
         address = configuration.address
         self.audio = audio
         self.transmitMode = transmitMode
-        microphoneTest = audio.map(MicrophoneTest.init)
+        self.microphoneTest = microphoneTest
         var configuration = configuration
         if let mixer = audio?.mixer {
             // Called from the session actor (TCP) and the UDP queue; the mixer is thread-safe.
@@ -256,9 +257,6 @@ extension ConnectionModel {
         if audio.capture.isTransmitting, let own = model.ownSession { now.insert(own) }
         if now != talking { talking = now }
     }
-
-    /// Microphone level in dBFS (−100 … 0), as sent.
-    var microphoneLevel: Float { audio?.capture.level ?? -100 }
 
     /// Opus bitrate that fits the server's bandwidth limit (which includes packet overhead).
     static func bitrate(forMaxBandwidth maxBandwidth: UInt32?) -> Int32 {

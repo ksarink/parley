@@ -4,7 +4,6 @@ import SwiftUI
 
 /// Toolbar button with the audio settings: microphone, output and echo cancellation.
 struct AudioButton: View {
-    let connection: ConnectionModel
     @Environment(AppModel.self) private var appModel
     @State private var isShown = false
 
@@ -16,21 +15,23 @@ struct AudioButton: View {
         }
         .help("Microphone, output and echo cancellation")
         .popover(isPresented: $isShown, arrowEdge: .bottom) {
-            AudioPanel(connection: connection)
+            AudioPanel()
                 .environment(appModel)
         }
         .onChange(of: isShown) { _, shown in
-            if !shown { connection.microphoneTest?.cancel() }
+            if shown {
+                appModel.beginAudioPreview()
+            } else {
+                appModel.endAudioPreview()
+            }
         }
     }
 }
 
 private struct AudioPanel: View {
-    let connection: ConnectionModel
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            MicrophoneSection(connection: connection)
+            MicrophoneSection()
             Divider()
             OutputSection()
         }
@@ -42,7 +43,6 @@ private struct AudioPanel: View {
 // MARK: - Microphone
 
 private struct MicrophoneSection: View {
-    @Bindable var connection: ConnectionModel
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
@@ -63,7 +63,7 @@ private struct MicrophoneSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Level").font(.caption).foregroundStyle(.secondary)
                 TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
-                    LevelMeter(level: connection.microphoneLevel)
+                    LevelMeter(level: appModel.microphoneLevel)
                 }
             }
 
@@ -75,7 +75,7 @@ private struct MicrophoneSection: View {
                 .help("Voice Isolation filters out background noise (macOS Control Center)")
             }
 
-            MicrophoneTestButton(test: connection.microphoneTest)
+            MicrophoneTestButton(test: appModel.microphoneTest)
             Text(hint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -89,7 +89,7 @@ private struct MicrophoneSection: View {
     }
 
     private var hint: String {
-        if connection.ownUser?.isSelfDeafened == true { return "You are deafened, so you won't hear the test." }
+        if appModel.connection?.ownUser?.isSelfDeafened == true { return "You are deafened, so you won't hear the test." }
         return """
             Records 5 seconds, then plays them back as others hear you. Speech should mostly \
             reach the green part of the meter. Double-click a slider to reset it.

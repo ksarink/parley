@@ -71,6 +71,10 @@ final class AppModel {
 
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
+    /// Record-then-play check of your own voice; `nil` without audio.
+    let microphoneTest: MicrophoneTest?
+    /// Microphone level in dBFS (−100 … 0), as sent.
+    var microphoneLevel: Float { audio?.capture.level ?? -100 }
 
     @ObservationIgnored let trustStore = TrustOnFirstUseStore()
     @ObservationIgnored private let identityStore = IdentityStore()
@@ -79,6 +83,8 @@ final class AppModel {
     @ObservationIgnored private var pushToTalk: PushToTalkMonitor?
     @ObservationIgnored private var lastConfiguration: SessionConfiguration?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    /// The audio settings are open while no connection uses the engine: it runs for them.
+    @ObservationIgnored private var isPreviewingAudio = false
 
     /// Waits before each reconnect attempt. Servers ban an address for 5 minutes after more than
     /// 10 connections within 2 minutes, counting successful ones too; this makes at most 6 in
@@ -87,6 +93,7 @@ final class AppModel {
     private static let log = Logger(subsystem: "Parley", category: "Session")
 
     init() {
+        microphoneTest = audio.map(MicrophoneTest.init)
         // Before the server list existed only the last form was kept; start the list with it.
         let lastForm = ConnectForm.load()
         if servers.favorites.isEmpty, servers.recents.isEmpty, lastForm.isValid {
@@ -160,6 +167,30 @@ final class AppModel {
         startConnection(configuration, restoring: nil)
     }
 
+    /// The audio settings opened: make sure the engine runs, so the level meter and the
+    /// microphone test work without a connection.
+    func beginAudioPreview() {
+        guard let audio, !audio.isRunning else { return }
+        isPreviewingAudio = true
+        Task {
+            do {
+                try await audio.start()
+            } catch {
+                Self.log.error("Audio preview failed: \(String(describing: error), privacy: .public)")
+            }
+            // Closed again while the microphone permission prompt was up.
+            if !self.isPreviewingAudio, self.connection?.audioAttached != true { audio.stop() }
+        }
+    }
+
+    /// The audio settings closed: stop the engine again unless a connection uses it.
+    func endAudioPreview() {
+        microphoneTest?.cancel()
+        guard isPreviewingAudio else { return }
+        isPreviewingAudio = false
+        if connection?.audioAttached != true { audio?.stop() }
+    }
+
     /// Disconnects, and stops any reconnect attempts.
     func disconnect() {
         cancelReconnect()
@@ -173,7 +204,9 @@ final class AppModel {
     }
 
     private func startConnection(_ configuration: SessionConfiguration, restoring restore: RestoreState?) {
-        let connection = ConnectionModel(configuration: configuration, audio: audio, transmitMode: transmitMode)
+        let connection = ConnectionModel(
+            configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode
+        )
         connection.restore = restore
         connection.onStateChange = { [weak self, weak connection] state in
             guard let self, let connection else { return }

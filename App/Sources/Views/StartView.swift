@@ -24,6 +24,9 @@ struct StartView: View {
         .navigationTitle("Parley")
         .toolbar {
             ToolbarItem {
+                AudioButton()
+            }
+            ToolbarItem {
                 Button("New Server", systemImage: "plus") {
                     form.host = ""
                     form.port = ServerAddress.defaultPort
