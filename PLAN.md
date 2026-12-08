@@ -230,7 +230,7 @@ Each milestone ends with something runnable and tested.
 - Channel tree, drag-to-move, user context menu (local volume, local mute, view comment)
 - Chat, welcome message, notifications
 - Settings (audio, shortcuts, certificate)
-- Global hotkeys (CGEventTap PTT + permission onboarding)
+- Voice activation transmit mode (level threshold with hysteresis + hold, threshold slider with live meter)
 - Menu bar extra
 - ✅ Exit: daily-driveable by the team
 
@@ -244,6 +244,9 @@ Each milestone ends with something runnable and tested.
 - Device hot-plug, default-device following, AirPods handling
 - Long-run soak test (8 h connected, talking), Instruments: leaks, allocations on audio thread, Thread Sanitizer runs
 - Fuzzing pass on all parsers
+- Choosable PTT key via `CGEventTap` + permission onboarding (moved from M4: the `NSEvent`
+  monitor on Right Option already works in the background; a tap is only needed to swallow
+  non-modifier keys such as F13 or letters)
 - ✅ Exit: zero crashes in a week of team dogfooding
 
 ### M6 — Release (3–5 days)
