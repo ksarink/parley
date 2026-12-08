@@ -1,4 +1,5 @@
 import Foundation
+import MumbleAudio
 import MumbleCore
 import Observation
 
@@ -7,9 +8,34 @@ import Observation
 final class AppModel {
     var connection: ConnectionModel?
     var identityError: String?
+    var transmitMode = TransmitMode.load() {
+        didSet {
+            transmitMode.save()
+            connection?.transmitMode = transmitMode
+        }
+    }
+
+    /// Echo cancellation via Apple's voice processing. Off by default because macOS then turns
+    /// down other apps' audio.
+    var echoCancellation = UserDefaults.standard.bool(forKey: "EchoCancellation") {
+        didSet {
+            UserDefaults.standard.set(echoCancellation, forKey: "EchoCancellation")
+            audio?.usesVoiceProcessing = echoCancellation
+        }
+    }
 
     @ObservationIgnored let trustStore = TrustOnFirstUseStore()
-    @ObservationIgnored private let identityStore = KeychainIdentityStore()
+    @ObservationIgnored private let identityStore = IdentityStore()
+    /// One audio engine for the app; the active connection uses it.
+    @ObservationIgnored private let audio = try? AudioEngine()
+    @ObservationIgnored private var pushToTalk: PushToTalkMonitor?
+
+    init() {
+        audio?.usesVoiceProcessing = echoCancellation
+        pushToTalk = PushToTalkMonitor { [weak self] pressed in
+            self?.connection?.isPushToTalkPressed = pressed
+        }
+    }
 
     /// Connects with the given form values. Creates the client certificate on first use.
     func connect(_ form: ConnectForm) async {
@@ -32,7 +58,7 @@ final class AppModel {
             identity: identity,
             trust: trustStore
         )
-        let connection = ConnectionModel(configuration: configuration)
+        let connection = ConnectionModel(configuration: configuration, audio: audio, transmitMode: transmitMode)
         self.connection = connection
         connection.start()
     }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ServerView: View {
     let connection: ConnectionModel
+    @Environment(AppModel.self) private var appModel
 
     var body: some View {
         NavigationSplitView {
@@ -10,6 +11,15 @@ struct ServerView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280)
         } detail: {
             ChatView(connection: connection)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let problem = connection.audioProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(.yellow.opacity(0.2))
+            }
         }
         .navigationTitle(connection.model.channels[ServerModel.rootChannelID]?.name ?? connection.address.host)
         .navigationSubtitle(subtitle)
@@ -37,6 +47,10 @@ struct ServerView: View {
         return parts.joined(separator: " · ")
     }
 
+    private var transmitMode: Binding<TransmitMode> {
+        Binding { appModel.transmitMode } set: { appModel.transmitMode = $0 }
+    }
+
     private var noticeBinding: Binding<Bool> {
         Binding { connection.notice != nil } set: { if !$0 { connection.notice = nil } }
     }
@@ -44,6 +58,25 @@ struct ServerView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup {
             let own = connection.ownUser
+            if connection.transmitMode == .pushToTalk {
+                PushToTalkButton(connection: connection)
+            }
+            Menu {
+                Picker("Transmit", selection: transmitMode) {
+                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Toggle("Echo Cancellation", isOn: Binding {
+                    appModel.echoCancellation
+                } set: {
+                    appModel.echoCancellation = $0
+                })
+                Text("For speakers without headphones. Lowers other apps' volume.")
+            } label: {
+                Label("Transmit Mode", systemImage: "waveform")
+            }
+            .help("Transmit mode and echo cancellation")
             Toggle(isOn: Binding(get: { own?.isSelfMuted ?? false }, set: { _ in connection.toggleSelfMute() })) {
                 Label("Mute", systemImage: own?.isSelfMuted == true ? "mic.slash.fill" : "mic.fill")
             }
@@ -59,5 +92,31 @@ struct ServerView: View {
             }
             .help("Disconnect")
         }
+    }
+}
+
+/// Talks while held, like the push-to-talk key.
+private struct PushToTalkButton: View {
+    let connection: ConnectionModel
+
+    private var isTalking: Bool {
+        connection.model.ownSession.map(connection.talking.contains) ?? false
+    }
+
+    var body: some View {
+        Label("Push to Talk", systemImage: isTalking ? "mic.circle.fill" : "mic.circle")
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(isTalking ? .green : .primary)
+            .padding(.horizontal, 6)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !connection.isPushToTalkPressed { connection.isPushToTalkPressed = true }
+                    }
+                    .onEnded { _ in connection.isPushToTalkPressed = false }
+            )
+            .help("Hold to talk, or hold \(PushToTalkMonitor.keyName)")
+            .accessibilityAddTraits(.isButton)
     }
 }

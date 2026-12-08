@@ -91,6 +91,31 @@ struct ServerModelTests {
         #expect(model.channels[0]?.parentID == nil)
     }
 
+    /// Servers send only the deaf flag for users already deafened when we join.
+    @Test func deafenedImpliesMutedAndUnmuteUndeafens() {
+        var model = ServerModel()
+        var deafened = MumbleProto_UserState()
+        deafened.session = 5
+        deafened.selfDeaf = true
+        deafened.deaf = true
+        model.apply(deafened)
+        #expect(model.users[5]?.isSelfMuted == true)
+        #expect(model.users[5]?.isMuted == true)
+
+        var unmuted = MumbleProto_UserState()
+        unmuted.session = 5
+        unmuted.selfMute = false
+        unmuted.mute = false
+        model.apply(unmuted)
+        #expect(model.users[5]?.isSelfDeafened == false)
+        #expect(model.users[5]?.isDeafened == false)
+
+        // Muting alone does not deafen.
+        model.apply(user(5, selfMute: true))
+        #expect(model.users[5]?.isSelfMuted == true)
+        #expect(model.users[5]?.isSelfDeafened == false)
+    }
+
     @Test func userRemove() {
         var model = syncedModel()
         var remove = MumbleProto_UserRemove()

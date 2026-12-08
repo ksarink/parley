@@ -78,9 +78,28 @@ public final class OpusDecoder {
         return Int(n)
     }
 
+    /// Real-time safe variant: decodes `length` bytes at `packet` (or does packet-loss concealment
+    /// for a `nil` packet) into `output`, which must hold at least `capacity` samples. Returns
+    /// the number of samples, or a negative Opus error code. Never allocates.
+    func decode(_ packet: UnsafeRawPointer?, length: Int, into output: UnsafeMutablePointer<Float>, capacity: Int) -> Int {
+        let bytes = packet?.assumingMemoryBound(to: UInt8.self)
+        return Int(opus_decode_float(state, bytes, Int32(packet == nil ? 0 : length), output, Int32(capacity), 0))
+    }
+
+    /// Forgets all decoder state (start of a new stream). Real-time safe.
+    func reset() {
+        parley_opus_decoder_reset(state)
+    }
+
     /// Number of samples in a packet, without decoding it.
     public static func sampleCount(of packet: [UInt8]) -> Int? {
-        let n = opus_packet_get_nb_samples(packet, Int32(packet.count), OpusFormat.sampleRate)
-        return n < 0 ? nil : Int(n)
+        packet.withUnsafeBytes { sampleCount(of: $0) }
+    }
+
+    /// Number of samples in a packet, without decoding it. Real-time safe.
+    static func sampleCount(of packet: UnsafeRawBufferPointer) -> Int? {
+        guard let base = packet.baseAddress, !packet.isEmpty else { return nil }
+        let n = opus_packet_get_nb_samples(base.assumingMemoryBound(to: UInt8.self), Int32(packet.count), OpusFormat.sampleRate)
+        return n <= 0 ? nil : Int(n)
     }
 }

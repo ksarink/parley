@@ -102,11 +102,7 @@ public struct ServerModel: Sendable, Equatable {
         if message.hasName { user.name = message.name }
         if message.hasUserID { user.userID = message.userID }
         if message.hasChannelID { user.channelID = message.channelID }
-        if message.hasMute { user.isMuted = message.mute }
-        if message.hasDeaf { user.isDeafened = message.deaf }
-        if message.hasSuppress { user.isSuppressed = message.suppress }
-        if message.hasSelfMute { user.isSelfMuted = message.selfMute }
-        if message.hasSelfDeaf { user.isSelfDeafened = message.selfDeaf }
+        user.applyMuteState(message)
         if message.hasPrioritySpeaker { user.isPrioritySpeaker = message.prioritySpeaker }
         if message.hasRecording { user.isRecording = message.recording }
         if message.hasComment { user.comment = message.comment }
@@ -146,6 +142,30 @@ public struct ServerModel: Sendable, Equatable {
         channels[id] = nil
         for other in channels.keys {
             channels[other]?.links.remove(id)
+        }
+    }
+}
+
+private extension User {
+    /// Deafened implies muted, and unmuting undeafens, as in desktop Mumble's `ClientUser`.
+    /// Servers rely on this: users already deafened when we join arrive with only the deaf flag.
+    mutating func applyMuteState(_ message: MumbleProto_UserState) {
+        if message.hasMute {
+            isMuted = message.mute
+            if !message.mute { isDeafened = false }
+        }
+        if message.hasDeaf {
+            isDeafened = message.deaf
+            if message.deaf { isMuted = true }
+        }
+        if message.hasSuppress { isSuppressed = message.suppress }
+        if message.hasSelfMute {
+            isSelfMuted = message.selfMute
+            if !message.selfMute { isSelfDeafened = false }
+        }
+        if message.hasSelfDeaf {
+            isSelfDeafened = message.selfDeaf
+            if message.selfDeaf { isSelfMuted = true }
         }
     }
 }

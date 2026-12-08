@@ -11,11 +11,15 @@ import SwiftProtobuf
 public actor Session {
     public nonisolated let events: AsyncStream<SessionEvent>
     public nonisolated let configuration: SessionConfiguration
+    /// Sends our audio; usable from any thread once the session is connected.
+    public nonisolated let voice = VoiceSender()
 
     public private(set) var state: SessionState = .idle
     public private(set) var model = ServerModel()
     public private(set) var serverInfo = ServerInfo()
     public private(set) var cryptParameters: CryptParameters?
+    /// Voice packet format, from the lower of the server's and our protocol version.
+    public private(set) var voiceProtocol: VoiceProtocol = .legacy
 
     private let eventsContinuation: AsyncStream<SessionEvent>.Continuation
     private var channel: ControlChannel?
@@ -112,7 +116,10 @@ public actor Session {
                     modelChanged = handle(frame) || modelChanged
                     guard state.isActive else { return }
                 }
-                if modelChanged { emit(.model(model)) }
+                if modelChanged {
+                    updateVoicePermission()
+                    emit(.model(model))
+                }
             }
             end(.closedByServer)
         } catch {
@@ -158,6 +165,7 @@ public actor Session {
                 }
                 serverInfo.release = message.release
                 serverInfo.os = message.os
+                voiceProtocol = VoiceProtocol(negotiated: min(serverInfo.version ?? .client, .client))
                 emit(.serverInfo(serverInfo))
 
             case .reject:
@@ -170,6 +178,7 @@ public actor Session {
                 if message.hasMaxBandwidth { serverInfo.maxBandwidth = message.maxBandwidth }
                 if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
                 emit(.serverInfo(serverInfo))
+                if let channel { voice.open(channel: channel, format: voiceProtocol) }
                 setState(.connected)
                 return true
 
@@ -235,7 +244,13 @@ public actor Session {
                     emit(.latency(.microseconds(Int64(timestamp() - message.timestamp))))
                 }
 
-            case .udpTunnel, .codecVersion, .permissionQuery, .suggestConfig, .userStats, .acl, .banList,
+            case .udpTunnel:
+                // Voice through the TCP tunnel. Undecodable packets (e.g. old codecs) are dropped.
+                if case .audio(let packet) = VoiceCodec.decode(frame.payload, as: voiceProtocol, direction: .serverToClient) {
+                    configuration.voiceHandler?(packet)
+                }
+
+            case .codecVersion, .permissionQuery, .suggestConfig, .userStats, .acl, .banList,
                  .queryUsers, .contextAction, .contextActionModify, .userList, .voiceTarget, .requestBlob,
                  .pluginDataTransmission, .authenticate:
                 break // Not needed yet.
@@ -287,11 +302,18 @@ public actor Session {
     private func end(_ reason: DisconnectReason) {
         guard state.isActive || state == .idle else { return }
         setState(.disconnected(reason))
+        voice.close()
         pingTask?.cancel()
         receiveTask?.cancel()
         channel?.cancel()
         channel = nil
         eventsContinuation.finish()
+    }
+
+    /// Only send audio while we are allowed to speak; the server would drop it anyway.
+    private func updateVoicePermission() {
+        let own = model.ownUser
+        voice.setAllowed(own.map { !$0.isSilenced && !$0.isDeafened && !$0.isSelfDeafened } ?? false)
     }
 
     private func emit(_ event: SessionEvent) {

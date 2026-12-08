@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ParleyKit",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "MumbleCore", targets: ["MumbleCore"]),
         .library(name: "MumbleAudio", targets: ["MumbleAudio"]),

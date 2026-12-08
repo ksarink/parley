@@ -27,7 +27,7 @@ private struct ChannelNode: View {
         if let channel = model.channels[id] {
             DisclosureGroup(isExpanded: expanded) {
                 ForEach(model.users(in: id)) { user in
-                    UserRow(user: user, isSelf: user.id == model.ownSession)
+                    UserRow(user: user, isSelf: user.id == model.ownSession, isTalking: connection.talking.contains(user.id))
                 }
                 ForEach(model.subchannels(of: id)) { child in
                     ChannelNode(id: child.id, connection: connection, collapsed: $collapsed)
@@ -72,11 +72,14 @@ private struct ChannelRow: View {
 private struct UserRow: View {
     let user: User
     let isSelf: Bool
+    let isTalking: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "person.fill")
-                .foregroundStyle(isSelf ? Color.accentColor : .secondary)
+            Image(systemName: isTalking ? "person.wave.2.fill" : "person.fill")
+                .foregroundStyle(isTalking ? .green : isSelf ? Color.accentColor : .secondary)
+                .frame(width: 18)
+                .accessibilityLabel(isTalking ? "Talking" : "")
             Text(user.name)
                 .fontWeight(isSelf ? .semibold : .regular)
             Spacer(minLength: 4)
@@ -89,16 +92,13 @@ private struct UserRow: View {
         HStack(spacing: 3) {
             if user.isRecording { icon("record.circle", .red, "Recording") }
             if user.isPrioritySpeaker { icon("star.fill", .yellow, "Priority speaker") }
-            if user.isDeafened {
-                icon("speaker.slash.fill", .red, "Deafened by server")
-            } else if user.isSelfDeafened {
-                icon("speaker.slash.fill", .secondary, "Deafened")
-            }
-            if user.isMuted || user.isSuppressed {
-                icon("mic.slash.fill", .red, "Muted by server")
-            } else if user.isSelfMuted {
-                icon("mic.slash.fill", .secondary, "Muted")
-            }
+            // Each state on its own, like desktop Mumble: an admin's mute/deafen and the user's
+            // own can be set at the same time and are lifted separately.
+            if user.isMuted { icon("mic.slash.fill", .red, "Muted by server") }
+            if user.isSuppressed { icon("mic.slash.fill", .orange, "Suppressed (not allowed to speak here)") }
+            if user.isSelfMuted { icon("mic.slash.fill", .secondary, "Muted") }
+            if user.isDeafened { icon("speaker.slash.fill", .red, "Deafened by server") }
+            if user.isSelfDeafened { icon("speaker.slash.fill", .secondary, "Deafened") }
             if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
         .font(.caption)

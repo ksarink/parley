@@ -8,3 +8,4 @@ DerivedData/
 Packages/ParleyKit/.build/
 Packages/ParleyKit/.swiftpm/
 Tools/test-server/data/
+dist/

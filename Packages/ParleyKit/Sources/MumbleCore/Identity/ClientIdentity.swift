@@ -39,6 +39,7 @@ public enum IdentityError: Error, Equatable, CustomStringConvertible {
     case invalidPrivateKey(String)
     case wrongPassword
     case noIdentityInFile
+    case file(String)
 
     public var description: String {
         switch self {
@@ -48,36 +49,37 @@ public enum IdentityError: Error, Equatable, CustomStringConvertible {
         case .invalidPrivateKey(let reason): "The private key could not be read: \(reason)"
         case .wrongPassword: "The password for the certificate file is wrong."
         case .noIdentityInFile: "The file does not contain a certificate with a private key."
+        case .file(let reason): "The certificate file could not be saved: \(reason)"
         }
     }
 }
 
-/// Stores the user's client identity in the login keychain.
+/// Stores the user's client identity as a PKCS#12 file, readable only by the user
+/// (`~/Library/Application Support/Parley/identity.p12` by default), like desktop Mumble
+/// keeps its certificate in its own settings.
 ///
-/// The private key carries our label; the certificate is found through the key's public-key
-/// hash (macOS forces certificate labels to the certificate's common name).
-///
-/// Uses the file-based login keychain so that it works for ad-hoc signed development builds
-/// (the data-protection keychain requires a signing team). During development macOS may ask
-/// once per build for access to the key; choose "Always Allow".
-public struct KeychainIdentityStore: Sendable {
-    public let label: String
+/// Why not the keychain: macOS ties a login-keychain key to the exact app build that created
+/// it unless the app is signed with a developer team. Ad-hoc signed builds change identity on
+/// every build and are then silently refused the key during the TLS handshake. The identity
+/// is loaded into memory only (`kSecImportToMemoryOnly`), so the keychain is never involved.
+public struct IdentityStore: Sendable {
+    public let fileURL: URL
 
-    public init(label: String = "Parley Client Certificate") {
-        self.label = label
+    /// Fixed: the file permissions protect the file. Exports use a password the user chooses.
+    private static let filePassword = "parley"
+
+    public init(fileURL: URL = IdentityStore.defaultFileURL) {
+        self.fileURL = fileURL
+    }
+
+    public static var defaultFileURL: URL {
+        URL.applicationSupportDirectory.appending(components: "Parley", "identity.p12")
     }
 
     /// The stored identity, if any.
     public func load() throws(IdentityError) -> ClientIdentity? {
-        guard let publicKeyHash = try storedKeyHash(),
-              let certificate = try certificate(publicKeyHash: publicKeyHash) else {
-            return nil
-        }
-        var identity: SecIdentity?
-        let status = SecIdentityCreateWithCertificate(nil, certificate, &identity)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let identity else { throw .keychain(status) }
-        return ClientIdentity(identity)
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return try Self.identity(fromPKCS12: data, password: Self.filePassword)
     }
 
     /// Returns the stored identity, generating and storing a new one on first use.
@@ -89,127 +91,109 @@ public struct KeychainIdentityStore: Sendable {
     /// Stores a generated certificate + key, replacing any stored identity.
     @discardableResult
     public func save(_ generated: GeneratedCertificate) throws(IdentityError) -> ClientIdentity {
-        guard let certificate = SecCertificateCreateWithData(nil, generated.certificateDER as CFData) else {
-            throw .invalidCertificate
-        }
-        let keyAttributes: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeRSA,
-            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-        ]
-        var error: Unmanaged<CFError>?
-        guard let key = SecKeyCreateWithData(generated.privateKeyDER as CFData, keyAttributes as CFDictionary, &error) else {
-            let reason = error?.takeRetainedValue().localizedDescription ?? "unknown"
-            throw .invalidPrivateKey(reason)
-        }
-        // The keychain pairs a certificate with its private key through the key's application
-        // label: SHA-1 of the public key. Keys created from raw data don't get one automatically.
-        guard let publicKey = SecKeyCopyPublicKey(key),
-              let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else {
-            throw .invalidPrivateKey("could not derive public key")
-        }
-        let publicKeyHash = Data(Insecure.SHA1.hash(data: publicKeyData))
-
-        try delete()
-        try add([kSecClass: kSecClassCertificate, kSecValueRef: certificate])
-        try add([
-            kSecClass: kSecClassKey,
-            kSecValueRef: key,
-            kSecAttrLabel: label,
-            kSecAttrApplicationLabel: publicKeyHash,
-        ])
-
-        var identity: SecIdentity?
-        let status = SecIdentityCreateWithCertificate(nil, certificate, &identity)
-        guard status == errSecSuccess, let identity else { throw .keychain(status) }
-        return ClientIdentity(identity)
+        try save(certificateDER: generated.certificateDER, pkcs1PrivateKeyDER: generated.privateKeyDER)
     }
 
     /// Imports a `.p12` exported from desktop Mumble (or another client), replacing the stored identity.
     @discardableResult
     public func importPKCS12(_ data: Data, password: String) throws(IdentityError) -> ClientIdentity {
-        var items: CFArray?
-        let status = SecPKCS12Import(data as CFData, [kSecImportExportPassphrase: password] as CFDictionary, &items)
-        if status == errSecAuthFailed || status == errSecPkcs12VerifyFailure { throw .wrongPassword }
-        guard status == errSecSuccess else { throw .keychain(status) }
-        guard let entries = items as? [[CFString: Any]],
-              let identityRef = entries.first?[kSecImportItemIdentity] else {
-            throw .noIdentityInFile
-        }
-        // swiftlint:disable:next force_cast
-        let identity = identityRef as! SecIdentity // kSecImportItemIdentity is always a SecIdentity
-
+        let imported = try Self.identity(fromPKCS12: data, password: password)
+        guard let certificate = imported.certificate else { throw .invalidCertificate }
         var key: SecKey?
-        let keyStatus = SecIdentityCopyPrivateKey(identity, &key)
-        guard keyStatus == errSecSuccess, let key else { throw .keychain(keyStatus) }
-
-        try delete()
-        // SecPKCS12Import added certificate and key to the keychain; label the key so `load()` finds it.
-        let update = SecItemUpdate(
-            [kSecClass: kSecClassKey, kSecValueRef: key, kSecUseDataProtectionKeychain: false] as CFDictionary,
-            [kSecAttrLabel: label] as CFDictionary
-        )
-        guard update == errSecSuccess else { throw .keychain(update) }
-        return ClientIdentity(identity)
+        let status = SecIdentityCopyPrivateKey(imported.secIdentity, &key)
+        guard status == errSecSuccess, let key else { throw .keychain(status) }
+        let attributes = SecKeyCopyAttributes(key) as? [CFString: Any]
+        guard (attributes?[kSecAttrKeyType] as? String) == (kSecAttrKeyTypeRSA as String) else {
+            throw .invalidPrivateKey("only RSA keys are supported")
+        }
+        guard let keyDER = SecKeyCopyExternalRepresentation(key, nil) as Data? else {
+            throw .invalidPrivateKey("the key cannot be exported")
+        }
+        return try save(certificateDER: SecCertificateCopyData(certificate) as Data, pkcs1PrivateKeyDER: keyDER)
     }
 
-    /// Removes the stored key and its certificate.
+    /// The stored identity as a `.p12` protected with `password`, e.g. to move it to desktop Mumble.
+    public func exportPKCS12(password: String) throws(IdentityError) -> Data? {
+        guard let identity = try load(), let certificate = identity.certificate else { return nil }
+        var key: SecKey?
+        let status = SecIdentityCopyPrivateKey(identity.secIdentity, &key)
+        guard status == errSecSuccess, let key, let keyDER = SecKeyCopyExternalRepresentation(key, nil) as Data? else {
+            throw .invalidPrivateKey("the key cannot be exported")
+        }
+        do {
+            return try PKCS12.encode(
+                certificateDER: SecCertificateCopyData(certificate) as Data, pkcs1PrivateKeyDER: keyDER,
+                password: password, friendlyName: identity.commonName ?? "Parley"
+            )
+        } catch {
+            throw .file(String(describing: error))
+        }
+    }
+
+    /// Removes the stored identity.
     public func delete() throws(IdentityError) {
-        guard let publicKeyHash = try storedKeyHash() else { return }
-        try deleteItems([kSecClass: kSecClassCertificate, kSecAttrPublicKeyHash: publicKeyHash])
-        try deleteItems([kSecClass: kSecClassKey, kSecAttrLabel: label])
+        do {
+            try FileManager.default.removeItem(at: fileURL)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            throw .file(error.localizedDescription)
+        }
     }
 
     // MARK: - Private
 
-    /// Public-key hash (application label) of the private key stored under our label.
-    private func storedKeyHash() throws(IdentityError) -> Data? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassKey,
-            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-            kSecAttrLabel: label,
-            kSecUseDataProtectionKeychain: false,
-            kSecReturnAttributes: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw .keychain(status) }
-        return (result as? [CFString: Any])?[kSecAttrApplicationLabel] as? Data
+    private func save(certificateDER: Data, pkcs1PrivateKeyDER: Data) throws(IdentityError) -> ClientIdentity {
+        let commonName = SecCertificateCreateWithData(nil, certificateDER as CFData).flatMap { certificate in
+            var name: CFString?
+            SecCertificateCopyCommonName(certificate, &name)
+            return name as String?
+        }
+        let data: Data
+        do {
+            data = try PKCS12.encode(
+                certificateDER: certificateDER, pkcs1PrivateKeyDER: pkcs1PrivateKeyDER,
+                password: Self.filePassword, friendlyName: commonName ?? "Parley"
+            )
+        } catch {
+            throw .file(String(describing: error))
+        }
+        // Verify before replacing anything.
+        let identity = try Self.identity(fromPKCS12: data, password: Self.filePassword)
+        do {
+            let directory = fileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            // Create with owner-only permissions before any key material is written.
+            let temporary = directory.appending(component: ".\(fileURL.lastPathComponent).\(UUID().uuidString)")
+            guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let handle = try FileHandle(forWritingTo: temporary)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+            _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temporary)
+        } catch {
+            throw .file(error.localizedDescription)
+        }
+        return identity
     }
 
-    private func certificate(publicKeyHash: Data) throws(IdentityError) -> SecCertificate? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassCertificate,
-            kSecAttrPublicKeyHash: publicKeyHash,
-            kSecUseDataProtectionKeychain: false,
-            kSecReturnRef: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let item, CFGetTypeID(item) == SecCertificateGetTypeID() else {
-            throw .keychain(status)
+    private static func identity(fromPKCS12 data: Data, password: String) throws(IdentityError) -> ClientIdentity {
+        var items: CFArray?
+        let options: [CFString: Any] = [kSecImportExportPassphrase: password, kSecImportToMemoryOnly: true]
+        let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
+        if status == errSecAuthFailed || status == errSecPkcs12VerifyFailure { throw .wrongPassword }
+        guard status == errSecSuccess else { throw .keychain(status) }
+        guard let entries = items as? [[CFString: Any]],
+              let identityRef = entries.first?[kSecImportItemIdentity],
+              CFGetTypeID(identityRef as CFTypeRef) == SecIdentityGetTypeID() else {
+            throw .noIdentityInFile
         }
         // swiftlint:disable:next force_cast
-        return (item as! SecCertificate) // type checked above
-    }
-
-    private func add(_ attributes: [CFString: Any]) throws(IdentityError) {
-        var attributes = attributes
-        // Explicitly the file-based login keychain: the data-protection keychain needs a signing team.
-        attributes[kSecUseDataProtectionKeychain] = false
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        guard status == errSecSuccess || status == errSecDuplicateItem else { throw .keychain(status) }
-    }
-
-    private func deleteItems(_ query: [CFString: Any]) throws(IdentityError) {
-        var query = query
-        query[kSecUseDataProtectionKeychain] = false
-        query[kSecMatchLimit] = kSecMatchLimitAll
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw .keychain(status) }
+        return ClientIdentity(identityRef as! SecIdentity) // type checked above
     }
 }
 

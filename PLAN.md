@@ -18,7 +18,7 @@ Reference sources (local):
 
 ### In scope (v1.0)
 - Server list (favourites, stored locally), connect with username/password, optional access tokens
-- Client certificate: generate self-signed, or import `.p12` from desktop Mumble; stored in Keychain
+- Client certificate: generate self-signed, or import `.p12` from desktop Mumble; stored as an owner-only `.p12` in Application Support, loaded memory-only (the login keychain refuses ad-hoc signed builds the key)
 - Channel tree with users, live talking indicators, mute/deaf/self-mute/self-deaf state, comments (plain text)
 - Join channel (click / drag self)
 - Voice: Opus, push-to-talk (global hotkey) **or** voice activity detection, continuous mode
@@ -41,7 +41,7 @@ Reference sources (local):
 
 ### Compatibility target
 - Servers: Mumble/murmur **1.4.x and 1.5+/1.6** (both voice formats). 1.3 likely works via legacy path but not a target.
-- macOS **14 Sonoma+** (Observation framework, modern SwiftUI, `MenuBarExtra`).
+- macOS **15 Sequoia+** (Observation, modern SwiftUI, `MenuBarExtra`, `Synchronization` atomics for the lock-free audio path).
 - Apple Silicon + Intel (universal binary).
 
 ---
@@ -83,7 +83,7 @@ Reference sources (local):
 ## 3. Protocol details to implement
 
 ### 3.1 Control channel (TCP/TLS, default port 64738)
-- `NWConnection` with `NWProtocolTLS.Options`: client identity from Keychain (`sec_identity_t`), custom verify block for TOFU (accept self-signed; compare SHA-1/SHA-256 fingerprint with stored value; prompt on first use/change).
+- `NWConnection` with `NWProtocolTLS.Options`: client identity (`sec_identity_t`, from the memory-only `.p12` import), custom verify block for TOFU (accept self-signed; compare SHA-1/SHA-256 fingerprint with stored value; prompt on first use/change).
 - Framing: `[UInt16 BE type][UInt32 BE length][protobuf payload]`. Message type IDs = order of messages in `Mumble.proto` (Version=0, UDPTunnel=1, Authenticate=2, Ping=3, Reject=4, ServerSync=5, …). Max length guard (e.g. 8 MiB) → disconnect.
 - Handshake:
   1. Send `Version` with **both** `version_v1` (legacy `major<<16 | minor<<8 | patch`) and `version_v2` (`major<<48 | minor<<32 | patch<<16`), `release`, `os`, `os_version`.
@@ -111,7 +111,7 @@ Reference sources (local):
 - Test vectors: build a tiny C++ harness against the original `CryptStateOCB2.cpp` (OpenSSL) to generate encrypt/decrypt vectors + IV-wrap scenarios; assert Swift output byte-identical.
 
 ### 3.4 Certificates
-- Generate: P-256 or RSA-2048 key (desktop Mumble uses RSA-2048 — use RSA for maximum server compatibility), self-signed X.509 with `swift-certificates`, CN = username, 20y validity. Import into Keychain as identity.
+- Generate: P-256 or RSA-2048 key (desktop Mumble uses RSA-2048 — use RSA for maximum server compatibility), self-signed X.509 with `swift-certificates`, CN = username, 20y validity. Store as `.p12` (PBES2/AES-256 key bag; macOS ignores plain key bags) in `~/Library/Application Support/Parley/identity.p12`, mode 0600.
 - Import: `.p12` from Mumble desktop (Settings → Certificate → export) via `SecPKCS12Import`.
 - Export: `.p12` so the user can move identity back.
 - Certificate hash is how servers recognise registered users → losing it = losing registration. Back it up prominently.
@@ -200,7 +200,7 @@ Each milestone ends with something runnable and tested.
 - Framing encoder/decoder + fuzz tests
 - `ControlChannel` (TLS, client cert, TOFU verify)
 - Handshake, `ServerModel` built from Channel/UserState/Remove messages, TCP pings
-- Certificate generation + Keychain storage + p12 import
+- Certificate generation + `.p12` file storage + p12 import
 - Tiny debug UI: connect form + flat channel/user list
 - ✅ Exit: connect to both test servers and a real public server, see live user joins/leaves, stays connected > 1 h
 
@@ -275,7 +275,7 @@ Each milestone ends with something runnable and tested.
 
 ## 10. Open decisions (defaults chosen, change if needed)
 1. **App name** — placeholder "Parley".
-2. **Min macOS** — 14 Sonoma. (15 would allow a few newer SwiftUI APIs; 13 adds work.)
+2. **Min macOS** — 15 Sequoia (raised from 14 in M2: `Synchronization.Atomic`/`Mutex` for the real-time audio path without extra dependencies).
 3. **Distribution** — Developer ID + Sparkle, not App Store.
 4. **Licence** — open source? (Mumble protocol is fine to implement; if reusing ported code from upstream `CryptStateOCB2.cpp`, it's BSD-3 — keep notice.) Suggest BSD-3 or MIT.
 5. **Whisper/shout + channel listeners** — v1.1, unless your team relies on them.

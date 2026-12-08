@@ -20,6 +20,9 @@ public struct SessionConfiguration: Sendable {
     public var accessTokens: [String]
     public var identity: ClientIdentity?
     public var trust: any ServerTrustEvaluating
+    /// Receives every audio packet from the server, on the session's executor, in arrival order.
+    /// Must return quickly (hand the packet to the playback side and return).
+    public var voiceHandler: (@Sendable (AudioPacket) -> Void)?
 
     public init(
         address: ServerAddress,
@@ -27,7 +30,8 @@ public struct SessionConfiguration: Sendable {
         password: String = "",
         accessTokens: [String] = [],
         identity: ClientIdentity?,
-        trust: any ServerTrustEvaluating
+        trust: any ServerTrustEvaluating,
+        voiceHandler: (@Sendable (AudioPacket) -> Void)? = nil
     ) {
         self.address = address
         self.username = username
@@ -35,6 +39,7 @@ public struct SessionConfiguration: Sendable {
         self.accessTokens = accessTokens
         self.identity = identity
         self.trust = trust
+        self.voiceHandler = voiceHandler
     }
 }
 

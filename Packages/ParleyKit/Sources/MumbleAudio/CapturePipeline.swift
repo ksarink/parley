@@ -1,0 +1,204 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Synchronization
+
+/// One encoded packet of our own voice.
+public struct EncodedVoice: Sendable, Equatable {
+    public let opus: Data
+    /// Number of the first 10 ms frame in the packet.
+    public let frameNumber: UInt64
+    /// Last packet of a transmission.
+    public let isTerminator: Bool
+}
+
+/// Microphone samples → 48 kHz mono → 20 ms Opus packets.
+///
+/// The real-time input callback only writes into `ring`. A timer on a private queue drains
+/// it every 10 ms, resamples, and encodes while transmitting. Encoded packets go to the
+/// packet handler on that queue, in order.
+public final class CapturePipeline: @unchecked Sendable {
+    /// Filled by the real-time input callback (producer), drained by `queue` (consumer).
+    let ring = SampleRing(capacity: 96_000)
+
+    private let transmitting = Atomic<Bool>(false)
+    private let automaticGainEnabled = Atomic<Bool>(true)
+    private let levelBits = Atomic<UInt32>(Float(-100).bitPattern)
+
+    // Queue-confined state.
+    private let queue = DispatchQueue(label: "parley.capture", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var encoder: OpusEncoder
+    private var converter: AVAudioConverter?
+    private var inputFormat: AVAudioFormat?
+    private var pending: [Float] = []
+    private var scratch: [Float] = []
+    private var frameCounter: UInt64 = 0
+    private var wasTransmitting = false
+    private var automaticGain = AutomaticGain()
+    private var packetHandler: (@Sendable (EncodedVoice) -> Void)?
+
+    /// Samples per packet: 20 ms, like desktop Mumble's default.
+    static let packetSamples = 960
+    private static let framesPerPacket = UInt64(packetSamples / OpusFormat.samplesPerFrame)
+    private static let outputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: Double(OpusFormat.sampleRate), channels: 1, interleaved: false
+    )
+
+    public init(bitrate: Int32 = 40_000) throws(OpusError) {
+        encoder = try OpusEncoder(bitrate: bitrate)
+    }
+
+    // MARK: - Controls (any thread)
+
+    /// While true, audio is encoded and handed to the packet handler. Turning it off sends one
+    /// final packet marked as terminator.
+    public var isTransmitting: Bool {
+        get { transmitting.load(ordering: .relaxed) }
+        set { transmitting.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Boost quiet microphones automatically. Not needed when Apple's voice processing runs (it
+    /// has its own gain control).
+    public var usesAutomaticGain: Bool {
+        get { automaticGainEnabled.load(ordering: .relaxed) }
+        set { automaticGainEnabled.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Input level of the last 20 ms in dBFS (−100 … 0), after automatic gain.
+    public var level: Float { Float(bitPattern: levelBits.load(ordering: .relaxed)) }
+
+    public func setPacketHandler(_ handler: (@Sendable (EncodedVoice) -> Void)?) {
+        queue.async { self.packetHandler = handler }
+    }
+
+    public func setBitrate(_ bitrate: Int32) {
+        queue.async { try? self.encoder.setBitrate(bitrate) }
+    }
+
+    // MARK: - Lifecycle (called by AudioEngine)
+
+    /// Starts draining the ring. `sampleRate` is the rate the input callback delivers.
+    func start(inputSampleRate sampleRate: Double) {
+        queue.async { self.startTimer(inputSampleRate: sampleRate) }
+    }
+
+    func stop() {
+        queue.async { self.stopTimer() }
+    }
+
+    // MARK: - Queue-confined
+
+    private func startTimer(inputSampleRate sampleRate: Double) {
+        stopTimer()
+        let input = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
+        inputFormat = input
+        converter = nil
+        if let input, let output = Self.outputFormat, sampleRate != output.sampleRate {
+            converter = AVAudioConverter(from: input, to: output)
+        }
+        pending.removeAll(keepingCapacity: true)
+        drop(ring.count) // stale samples from a previous run
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+        self.timer = timer
+    }
+
+    private func stopTimer() {
+        timer?.cancel()
+        timer = nil
+        // A transmission cut off here ends without terminator; receivers time out on their own.
+        wasTransmitting = false
+    }
+
+    private func drop(_ count: Int) {
+        guard count > 0 else { return }
+        if scratch.count < count { scratch = [Float](repeating: 0, count: count) }
+        scratch.withUnsafeMutableBufferPointer { buffer in
+            if let base = buffer.baseAddress { _ = ring.read(into: base, count: count) }
+        }
+    }
+
+    private func tick() {
+        let available = ring.count
+        if available > 0 {
+            if scratch.count < available { scratch = [Float](repeating: 0, count: available) }
+            let n = scratch.withUnsafeMutableBufferPointer { buffer in
+                buffer.baseAddress.map { ring.read(into: $0, count: available) } ?? 0
+            }
+            append(scratch[0..<n])
+        }
+
+        while pending.count >= Self.packetSamples {
+            let chunk = Array(pending[0..<Self.packetSamples])
+            pending.removeFirst(Self.packetSamples)
+            process(chunk)
+        }
+    }
+
+    /// Resamples to 48 kHz if needed and appends to `pending`.
+    private func append(_ samples: ArraySlice<Float>) {
+        guard let converter, let inputFormat, let outputFormat = Self.outputFormat else {
+            pending.append(contentsOf: samples)
+            return
+        }
+        guard let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = input.floatChannelData?[0] else { return }
+        samples.withUnsafeBufferPointer { source in
+            if let base = source.baseAddress { channel.update(from: base, count: samples.count) }
+        }
+        input.frameLength = AVAudioFrameCount(samples.count)
+
+        let capacity = AVAudioFrameCount(Double(samples.count) * outputFormat.sampleRate / inputFormat.sampleRate) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
+        let provider = InputProvider(input)
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in provider.next(status) }
+        if let channel = output.floatChannelData?[0], error == nil {
+            pending.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        }
+    }
+
+    private func process(_ chunk: [Float]) {
+        var chunk = chunk
+        if automaticGainEnabled.load(ordering: .relaxed) {
+            automaticGain.process(&chunk, seconds: Float(chunk.count) / Float(OpusFormat.sampleRate))
+        }
+        let frameNumber = frameCounter
+        // Count frames even while not transmitting, so a new transmission never reuses frame
+        // numbers that receivers might still have in their jitter buffers.
+        frameCounter += Self.framesPerPacket
+
+        let meanSquare = chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)
+        let decibels = meanSquare > 0 ? max(-100, 10 * log10(meanSquare)) : -100
+        levelBits.store(decibels.bitPattern, ordering: .relaxed)
+
+        let transmit = transmitting.load(ordering: .relaxed)
+        defer { wasTransmitting = transmit }
+        guard transmit || wasTransmitting, let handler = packetHandler else { return }
+        guard let opus = try? encoder.encode(chunk) else { return }
+        handler(EncodedVoice(opus: Data(opus), frameNumber: frameNumber, isTerminator: !transmit))
+    }
+}
+
+/// Feeds one buffer to `AVAudioConverter`, then reports "no data for now" so the converter
+/// keeps its resampling state for the next call.
+private final class InputProvider: @unchecked Sendable {
+    private var buffer: AVAudioPCMBuffer?
+
+    init(_ buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
+    }
+
+    func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        guard let buffer else {
+            status.pointee = .noDataNow
+            return nil
+        }
+        self.buffer = nil
+        status.pointee = .haveData
+        return buffer
+    }
+}

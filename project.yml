@@ -4,7 +4,7 @@ name: Parley
 options:
   bundleIdPrefix: com.example   # placeholder — set your own before release
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"
   createIntermediateGroups: true
   developmentLanguage: en
 
@@ -16,6 +16,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_HARDENED_RUNTIME: YES
     DEAD_CODE_STRIPPING: YES
+    ARCHS: arm64   # Apple Silicon only
 
 packages:
   ParleyKit:
