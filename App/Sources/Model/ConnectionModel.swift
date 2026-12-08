@@ -45,7 +45,8 @@ final class ConnectionModel {
     let identityID: UUID?
     /// The avatar data each image in `avatarImages` was made from, and fetches already asked for.
     @ObservationIgnored var avatarSources: [SessionID: Data] = [:]
-    @ObservationIgnored var requestedAvatars: Set<Data> = []
+    /// The avatar (by hash) already asked for, per user, so it's asked for once per change.
+    @ObservationIgnored var requestedAvatars: [SessionID: Data] = [:]
     @ObservationIgnored var sentOwnAvatar = false
 
     // MARK: Voice

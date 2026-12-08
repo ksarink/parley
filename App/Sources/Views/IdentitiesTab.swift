@@ -40,7 +40,7 @@ struct IdentitiesTab: View {
                 }
             }
             .listStyle(.bordered)
-            .frame(height: 170)
+            .frame(height: 200)
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let id = ids.first, let entry = identities.entries.first(where: { $0.id == id }) {
                     Button("Rename…") { naming = .rename(id, entry.name) }
@@ -53,6 +53,9 @@ struct IdentitiesTab: View {
                     Button("Export…") { chooseExportFile() }
                     Button("Use by Default") { change { try await identities.setDefault(id) } }
                         .disabled(id == identities.defaultID)
+                    if appModel.avatars.avatar(for: id) != nil {
+                        Button("Remove Avatar") { IdentityAvatarActions.remove(for: id, in: appModel) }
+                    }
                     Divider()
                     Button("Delete…", role: .destructive) { confirmsDelete = true }
                 }
@@ -97,7 +100,8 @@ struct IdentitiesTab: View {
                 (Export) of identities you registered with: without it you can't log in as that \
                 user again. On the connect screen, the button next to the username picks the \
                 identity; servers remember the one you used last. Drag identities (or use the \
-                arrows) to order them; the default always stays on top.
+                arrows) to order them; the default always stays on top. Click the picture to set \
+                the identity's avatar: every server you join with it gets that avatar.
                 """)
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -128,6 +132,7 @@ struct IdentitiesTab: View {
             Button("Delete", role: .destructive) {
                 if let id = selection {
                     selection = nil
+                    appModel.avatars.forget(id)
                     change { try await identities.delete(id) }
                 }
             }
@@ -145,6 +150,13 @@ struct IdentitiesTab: View {
     }
 
     private func row(_ entry: IdentitiesModel.Entry) -> some View {
+        HStack(spacing: 10) {
+            IdentityAvatar(identityID: entry.id)
+            details(entry)
+        }
+    }
+
+    private func details(_ entry: IdentitiesModel.Entry) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(entry.name)

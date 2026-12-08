@@ -15,25 +15,56 @@ final class AvatarStore {
         self.directory = directory
     }
 
-    func avatar(for identity: UUID?) -> Data? {
-        _ = revision
-        guard let identity else { return nil }
-        return try? Data(contentsOf: fileURL(for: identity))
+    /// What the user chose for an identity's avatar.
+    enum Choice: Equatable {
+        case image(Data)
+        /// Removed on purpose: servers that still have one get it removed.
+        case removed
+        /// Never chosen in Parley: the identity takes over what a server has.
+        case unset
     }
 
+    func choice(for identity: UUID) -> Choice {
+        _ = revision
+        if let data = try? Data(contentsOf: imageURL(for: identity)) { return .image(data) }
+        return FileManager.default.fileExists(atPath: removedURL(for: identity).path) ? .removed : .unset
+    }
+
+    func avatar(for identity: UUID?) -> Data? {
+        guard let identity, case .image(let data) = choice(for: identity) else { return nil }
+        return data
+    }
+
+    /// Sets the identity's avatar, or (nil) remembers that it has none.
     func setAvatar(_ data: Data?, for identity: UUID) throws {
-        let url = fileURL(for: identity)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        } else if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+            try data.write(to: imageURL(for: identity), options: .atomic)
+            removeFile(removedURL(for: identity))
+        } else {
+            try Data().write(to: removedURL(for: identity), options: .atomic)
+            removeFile(imageURL(for: identity))
         }
         revision += 1
     }
 
-    private func fileURL(for identity: UUID) -> URL {
+    /// Forgets everything about the identity's avatar (when the identity is deleted).
+    func forget(_ identity: UUID) {
+        removeFile(imageURL(for: identity))
+        removeFile(removedURL(for: identity))
+        revision += 1
+    }
+
+    private func imageURL(for identity: UUID) -> URL {
         directory.appending(component: "\(identity.uuidString).image")
+    }
+
+    private func removedURL(for identity: UUID) -> URL {
+        directory.appending(component: "\(identity.uuidString).removed")
+    }
+
+    private func removeFile(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

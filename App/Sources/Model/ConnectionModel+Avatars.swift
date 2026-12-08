@@ -9,8 +9,14 @@ extension ConnectionModel {
     func updateAvatars() {
         var toFetch: [SessionID] = []
         for user in model.users.values {
-            if user.hasUnfetchedAvatar, let hash = user.avatarHash, requestedAvatars.insert(hash).inserted {
-                toFetch.append(user.id)
+            // Per user and picture: the same picture can come back (set again after removing it).
+            if user.hasUnfetchedAvatar, let hash = user.avatarHash {
+                if requestedAvatars[user.id] != hash {
+                    requestedAvatars[user.id] = hash
+                    toFetch.append(user.id)
+                }
+            } else {
+                requestedAvatars[user.id] = nil
             }
             if user.avatar != avatarSources[user.id] {
                 avatarSources[user.id] = user.avatar
@@ -21,21 +27,40 @@ extension ConnectionModel {
             avatarSources[gone] = nil
             avatarImages[gone] = nil
         }
+        for gone in requestedAvatars.keys where model.users[gone] == nil {
+            requestedAvatars[gone] = nil
+        }
         if !toFetch.isEmpty {
             let session = session
             Task { await session.requestAvatars(of: toFetch) }
         }
-        sendStoredAvatarIfNeeded()
+        syncOwnAvatar()
     }
 
-    /// Our remembered avatar for this identity, if the server doesn't have it already.
-    private func sendStoredAvatarIfNeeded() {
-        guard !sentOwnAvatar, state == .connected, let own = ownUser else { return }
-        sentOwnAvatar = true
-        guard let stored = avatarStore.avatar(for: identityID), own.avatarHash != AvatarImage.hash(stored),
-              own.avatar != stored else { return }
-        let session = session
-        Task { await session.setOwnAvatar(stored) }
+    /// The identity's avatar decides what the server shows: ours is sent if the server has
+    /// another one (or none), and removed if we removed it. An identity that never had one
+    /// chosen in Parley takes over the server's (a registered user's, set in another client).
+    private func syncOwnAvatar() {
+        guard state == .connected, let own = ownUser, let identityID else { return }
+        switch avatarStore.choice(for: identityID) {
+        case .image(let stored):
+            guard !sentOwnAvatar else { return }
+            sentOwnAvatar = true
+            guard own.avatarHash != AvatarImage.hash(stored), own.avatar != stored else { return }
+            let session = session
+            Task { await session.setOwnAvatar(stored) }
+        case .removed:
+            guard !sentOwnAvatar else { return }
+            sentOwnAvatar = true
+            guard own.hasAvatar else { return }
+            let session = session
+            Task { await session.setOwnAvatar(Data()) }
+        case .unset:
+            // Arrives after the fetch; until then there's only the hash.
+            if let avatar = own.avatar, !avatar.isEmpty {
+                try? avatarStore.setAvatar(avatar, for: identityID)
+            }
+        }
     }
 
     /// Sets our avatar from an image file's contents: prepared for the server, sent, and
