@@ -1,0 +1,162 @@
+import MumbleCore
+import SwiftUI
+
+/// Connection details of a user, refreshed while shown.
+struct UserInfoView: View {
+    let user: User
+    let connection: ConnectionModel
+
+    private var stats: UserStatistics? { connection.userStatistics[user.id] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(user.name).font(.headline)
+            if let stats {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                    InfoRow("Client", InfoFormat.client(stats))
+                    InfoRow("System", [stats.os, stats.osVersion].filter { !$0.isEmpty }.joined(separator: " "))
+                    InfoRow("Online for", stats.onlineSeconds.map(InfoFormat.duration))
+                    InfoRow("Idle for", stats.idleSeconds.map(InfoFormat.duration))
+                    InfoRow("Ping", InfoFormat.pings(stats))
+                    InfoRow("Voice bandwidth", stats.bandwidth.map(InfoFormat.bandwidth))
+                    InfoRow("Packet loss to server", stats.fromClient.flatMap(InfoFormat.loss))
+                    InfoRow("Packet loss from server", stats.fromServer.flatMap(InfoFormat.loss))
+                    InfoRow("Address", stats.address)
+                    InfoRow("Registered", user.userID == nil ? "No" : "Yes")
+                    InfoRow("Certificate", stats.strongCertificate.map { $0 ? "Signed by a trusted authority" : "Self-signed" })
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .font(.body)
+        .lineLimit(nil)
+        .padding(16)
+        .frame(minWidth: 300, alignment: .leading)
+        .task {
+            // Refresh while shown.
+            while !Task.isCancelled {
+                connection.requestStatistics(of: user.id)
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+/// The server and our connection to it.
+struct ServerInfoView: View {
+    let connection: ConnectionModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var info: ServerInfo { connection.serverInfo }
+    private var own: UserStatistics? { connection.model.ownSession.flatMap { connection.userStatistics[$0] } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Server Information").font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                InfoSection("Server")
+                InfoRow("Address", "\(connection.address.host):\(connection.address.port)")
+                InfoRow("Name", connection.model.channels[ServerModel.rootChannelID]?.name)
+                InfoRow("Version", versionText)
+                InfoRow("System", info.os)
+                InfoRow("Users", usersText)
+                InfoRow("Max voice bandwidth", info.maxBandwidth.map(InfoFormat.bandwidth) ?? "Unlimited")
+                InfoSection("Connection")
+                InfoRow("Encryption", info.tls)
+                InfoRow("Voice", connection.voiceRoute == .udp ? "UDP (encrypted)" : "TCP tunnel (UDP unavailable)")
+                InfoRow("Ping", own.flatMap(InfoFormat.pings) ?? connection.latency.map { "\(Int($0 / .milliseconds(1))) ms" })
+                InfoRow("Packet loss to server", own?.fromClient.flatMap(InfoFormat.loss))
+                InfoRow("Packet loss from server", own?.fromServer.flatMap(InfoFormat.loss))
+                InfoRow("Connected for", own?.onlineSeconds.map(InfoFormat.duration))
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 420)
+        .textSelection(.enabled)
+        .task {
+            while !Task.isCancelled {
+                if let own = connection.model.ownSession { connection.requestStatistics(of: own) }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private var versionText: String {
+        [info.version?.description, info.release].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var usersText: String {
+        let count = connection.model.users.count
+        return info.maxUsers.map { "\(count) of \($0)" } ?? "\(count)"
+    }
+}
+
+private struct InfoRow: View {
+    let label: String
+    let value: String?
+
+    init(_ label: String, _ value: String?) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        if let value, !value.isEmpty {
+            GridRow {
+                Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                Text(value).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct InfoSection: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        GridRow {
+            Text(title).font(.subheadline.weight(.semibold)).padding(.top, 4)
+            Color.clear.frame(height: 1)
+        }
+    }
+}
+
+enum InfoFormat {
+    static func client(_ stats: UserStatistics) -> String {
+        [stats.release, stats.version.map { "(protocol \($0))" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    static func duration(_ seconds: UInt32) -> String {
+        Duration.seconds(Int64(seconds)).formatted(
+            .units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)
+        )
+    }
+
+    static func pings(_ stats: UserStatistics) -> String? {
+        let parts = [
+            stats.udpPing.map { "UDP \(Int($0.rounded())) ms" },
+            stats.tcpPing.map { "TCP \(Int($0.rounded())) ms" },
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    static func bandwidth(_ bitsPerSecond: UInt32) -> String {
+        "\((Double(bitsPerSecond) / 1000).formatted(.number.precision(.fractionLength(0...1)))) kbit/s"
+    }
+
+    static func loss(_ packets: UserStatistics.Packets) -> String? {
+        packets.lossRate.map {
+            "\($0.formatted(.percent.precision(.fractionLength(1)))) (\(packets.lost) lost, \(packets.late) late)"
+        }
+    }
+}

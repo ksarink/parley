@@ -5,6 +5,7 @@ struct ServerView: View {
     let connection: ConnectionModel
     @Environment(AppModel.self) private var appModel
     @State private var editsAccessTokens = false
+    @State private var showsServerInfo = false
 
     var body: some View {
         NavigationSplitView {
@@ -25,6 +26,9 @@ struct ServerView: View {
         .navigationTitle(connection.model.channels[ServerModel.rootChannelID]?.name ?? connection.address.host)
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
+        .sheet(isPresented: $showsServerInfo) {
+            ServerInfoView(connection: connection)
+        }
         .sheet(isPresented: $editsAccessTokens) {
             AccessTokensSheet(tokens: connection.accessTokens) { tokens in
                 connection.setAccessTokens(tokens)
@@ -82,6 +86,12 @@ struct ServerView: View {
             }
             .help("Transmit mode")
             AudioButton()
+            Button {
+                showsServerInfo = true
+            } label: {
+                Label("Server Information", systemImage: "info.circle")
+            }
+            .help("Server and connection details")
             Button {
                 editsAccessTokens = true
             } label: {

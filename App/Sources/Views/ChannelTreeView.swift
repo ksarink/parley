@@ -34,6 +34,8 @@ private struct ChannelNode: View {
     @Binding var collapsed: Set<ChannelID>
     @State private var isDropTarget = false
     @State private var showsDescription = false
+    @State private var sheet: ChannelSheet?
+    @State private var confirmsDelete = false
 
     var body: some View {
         let model = connection.model
@@ -53,16 +55,28 @@ private struct ChannelNode: View {
                     .background(isDropTarget ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 5))
                     .contentShape(.rect)
                     .dropDestination(for: String.self) { items, _ in
-                        let users = items.compactMap(UserDrag.session(from:))
+                        let users = items.compactMap(TreeDrag.user(from:))
                         users.forEach { connection.move($0, to: id) }
-                        return !users.isEmpty
+                        let channels = items.compactMap(TreeDrag.channel(from:))
+                        channels.forEach { connection.moveChannel($0, to: id) }
+                        return !users.isEmpty || !channels.isEmpty
                     } isTargeted: { isDropTarget = $0 }
+                    .modifier(ChannelDrag(channel: channel, enabled: id != ServerModel.rootChannelID && connection.can(.write, in: id)))
                     .onTapGesture(count: 2) { connection.join(id) }
-                    .contextMenu {
-                        Button("Join Channel") { connection.join(id) }
-                            .disabled(model.ownUser?.channelID == id)
-                        Button("View Description…") { showsDescription = true }
-                            .disabled(!channel.hasDescription)
+                    .contextMenu { ChannelMenu(channel: channel, connection: connection, sheet: $sheet, confirmsDelete: $confirmsDelete) {
+                        showsDescription = true
+                    } }
+                    .sheet(item: $sheet) { sheet in
+                        switch sheet {
+                        case .create: ChannelEditorSheet(mode: .create(parent: id), connection: connection)
+                        case .edit: ChannelEditorSheet(mode: .edit(channel), connection: connection)
+                        case .message: TreeMessageSheet(channel: channel, connection: connection)
+                        }
+                    }
+                    .confirmationDialog("Delete “\(channel.displayName)”?", isPresented: $confirmsDelete) {
+                        Button("Delete", role: .destructive) { connection.removeChannel(id) }
+                    } message: {
+                        Text("Its subchannels are deleted too. Anyone in them moves to the channel above.")
                     }
                     .popover(isPresented: $showsDescription, arrowEdge: .trailing) {
                         CommentView(
@@ -116,7 +130,7 @@ private struct ChannelRow: View {
     }
 }
 
-private extension Channel {
+extension Channel {
     var displayName: String { name.isEmpty ? "Root" : name }
     var hasDescription: Bool { !description.isEmpty || descriptionHash != nil }
 }
@@ -128,6 +142,8 @@ private struct UserRow: View {
     @State private var showsComment = false
     @State private var editsComment = false
     @State private var confirmsRegistration = false
+    @State private var showsInfo = false
+    @State private var sheet: UserSheet?
 
     private var isSelf: Bool { user.id == connection.model.ownSession }
     private var isTalking: Bool { connection.talking.contains(user.id) }
@@ -149,26 +165,48 @@ private struct UserRow: View {
                 .accessibilityLabel(isTalking ? "Talking" : "")
             Text(user.name)
                 .fontWeight(isSelf ? .semibold : .regular)
+            if let nickname = connection.localUsers.nickname(for: user) {
+                NicknameText(nickname)
+            }
             Spacer(minLength: 4)
             statusIcons
         }
         .contentShape(.rect)
-        .contextMenu { menu }
+        .contextMenu {
+            UserMenu(
+                user: user, connection: connection, isSelf: isSelf, hasComment: hasComment,
+                actions: UserMenu.Actions(
+                    showVolume: { showsVolume = true }, showComment: { showsComment = true },
+                    editComment: { editsComment = true }, register: { confirmsRegistration = true },
+                    showInfo: { showsInfo = true }, present: { sheet = $0 }
+                )
+            )
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .nickname: NicknameSheet(user: user, connection: connection)
+            case .kick: ModerationSheet(user: user, isBan: false, connection: connection)
+            case .ban: ModerationSheet(user: user, isBan: true, connection: connection)
+            }
+        }
+        .popover(isPresented: $showsInfo, arrowEdge: .trailing) {
+            UserInfoView(user: user, connection: connection)
+        }
         .confirmationDialog("Register “\(user.name)” on this server?", isPresented: $confirmsRegistration) {
             Button("Register") { connection.registerSelf() }
         } message: {
             Text("""
                 The server reserves the name for you and recognises you by your certificate from \
-                now on, also for permissions. Keep a backup of the certificate (Settings › \
-                Certificate › Export): without it you can't log in as this user again.
+                now on, also for permissions. Keep a backup of this identity (Settings › \
+                Identities › Export): without it you can't log in as this user again.
                 """)
         }
-        .draggable(UserDrag.payload(for: user)) {
+        .draggable(TreeDrag.payload(for: user)) {
             Label(user.name, systemImage: "person.fill").padding(4)
         }
         // Dropping onto a user moves into that user's channel.
         .dropDestination(for: String.self) { items, _ in
-            let users = items.compactMap(UserDrag.session(from:))
+            let users = items.compactMap(TreeDrag.user(from:))
             users.forEach { connection.move($0, to: user.channelID) }
             return !users.isEmpty
         }
@@ -182,26 +220,6 @@ private struct UserRow: View {
         .popover(isPresented: $showsComment, arrowEdge: .trailing) {
             CommentView(title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment)
                 .onAppear { connection.fetchComment(of: user) }
-        }
-    }
-
-    @ViewBuilder private var menu: some View {
-        if !isSelf {
-            Button("Volume…") { showsVolume = true }
-            Toggle("Mute for Me", isOn: Binding {
-                local.isMuted
-            } set: { connection.setLocallyMuted($0, for: user) })
-            Divider()
-        }
-        Button("View Comment…") { showsComment = true }
-            .disabled(!hasComment)
-        if isSelf {
-            Button(hasComment ? "Edit Comment…" : "Add Comment…") { editsComment = true }
-            if user.userID == nil {
-                Divider()
-                Button("Register…") { confirmsRegistration = true }
-                    .disabled(!connection.hasCertificate)
-            }
         }
     }
 
@@ -233,18 +251,5 @@ private struct UserRow: View {
 
     private func icon(_ name: String, _ color: Color, _ help: String) -> some View {
         Image(systemName: name).foregroundStyle(color).help(help)
-    }
-}
-
-/// Drag payload for a user in the tree: plain text with a prefix, so stray text dropped onto
-/// a channel is ignored.
-private enum UserDrag {
-    private static let prefix = "parley-user:"
-
-    static func payload(for user: User) -> String { prefix + String(user.id) }
-
-    static func session(from text: String) -> SessionID? {
-        guard text.hasPrefix(prefix) else { return nil }
-        return SessionID(text.dropFirst(prefix.count))
     }
 }
