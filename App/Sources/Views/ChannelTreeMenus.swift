@@ -129,22 +129,6 @@ struct UserMenu: View {
     }
 }
 
-/// Makes a channel draggable (onto another channel, to move it there) when we may edit it.
-struct ChannelDrag: ViewModifier {
-    let channel: Channel
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.draggable(TreeDrag.payload(for: channel)) {
-                Label(channel.displayName, systemImage: "number").padding(4)
-            }
-        } else {
-            content
-        }
-    }
-}
-
 /// Drag payloads in the tree: plain text with a prefix, so stray text dropped onto a channel
 /// is ignored.
 enum TreeDrag {

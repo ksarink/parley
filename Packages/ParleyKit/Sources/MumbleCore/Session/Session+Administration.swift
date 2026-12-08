@@ -67,10 +67,14 @@ extension Session {
         send(.channelState, message)
     }
 
-    /// Changes a channel's name, description or position; nil leaves it as it is.
-    public func editChannel(_ channelID: ChannelID, name: String? = nil, description: String? = nil, position: Int32? = nil) {
+    /// Changes a channel's name, description, position or parent; nil leaves it as it is.
+    public func editChannel(
+        _ channelID: ChannelID, name: String? = nil, description: String? = nil, position: Int32? = nil,
+        parent: ChannelID? = nil
+    ) {
         var message = MumbleProto_ChannelState()
         message.channelID = channelID
+        if let parent { message.parent = parent }
         if let name { message.name = name }
         if let description { message.description_p = description }
         if let position { message.position = position }

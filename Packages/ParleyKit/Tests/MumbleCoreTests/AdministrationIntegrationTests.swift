@@ -89,8 +89,11 @@ struct AdministrationIntegrationTests {
             await admin.createChannel(named: name + "-parent", in: ServerModel.rootChannelID)
             #expect(await eventually { await admin.model.channels.values.contains { $0.name == name + "-parent" } })
             let parent = try #require(await admin.model.channels.values.first { $0.name == name + "-parent" }?.id)
-            await admin.moveChannel(id, to: parent)
-            #expect(await eventually { await admin.model.channels[id]?.parentID == parent })
+            await admin.editChannel(id, position: 7, parent: parent)
+            #expect(await eventually {
+                let channel = await admin.model.channels[id]
+                return channel?.parentID == parent && channel?.position == 7
+            })
             await admin.removeChannel(parent)
             #expect(await eventually {
                 let channels = await admin.model.channels

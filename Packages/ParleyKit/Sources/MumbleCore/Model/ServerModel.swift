@@ -200,11 +200,14 @@ public struct ServerModel: Sendable, Equatable {
     public func subchannels(of id: ChannelID) -> [Channel] {
         channels.values
             .filter { $0.parentID == id && $0.id != id }
-            .sorted { first, second in
-                if first.position != second.position { return first.position < second.position }
-                let order = first.name.localizedCompare(second.name)
-                return order == .orderedSame ? first.id < second.id : order == .orderedAscending
-            }
+            .sorted(by: Self.displayOrder)
+    }
+
+    /// Whether `first` is shown before `second` among siblings.
+    public static func displayOrder(_ first: Channel, _ second: Channel) -> Bool {
+        if first.position != second.position { return first.position < second.position }
+        let order = first.name.localizedCompare(second.name)
+        return order == .orderedSame ? first.id < second.id : order == .orderedAscending
     }
 
     /// Users in a channel, ordered like desktop Mumble's `User::lessThan`: by name, case

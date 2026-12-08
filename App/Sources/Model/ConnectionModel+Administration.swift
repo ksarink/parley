@@ -1,6 +1,9 @@
 import Foundation
 import MumbleCore
 import MumbleRichText
+import os
+
+let treeLog = Logger(subsystem: "Parley", category: "Tree")
 
 /// A chat conversation: the current channel, or private messages with one user.
 enum Conversation: Hashable {
@@ -144,12 +147,36 @@ extension ConnectionModel {
         Task { await session.moveChannel(channelID, to: parent) }
     }
 
+    /// Puts a channel just before or after another one (under that one's parent).
+    func placeChannel(_ channelID: ChannelID, next target: ChannelID, after: Bool) {
+        guard channelID != target, let moved = model.channels[channelID], let targetChannel = model.channels[target],
+              let parent = targetChannel.parentID, parent != channelID, !isDescendant(parent, of: channelID) else { return }
+        let siblings = model.subchannels(of: parent).filter { $0.id != channelID }
+        guard let targetIndex = siblings.firstIndex(where: { $0.id == target }) else { return }
+        let positions = ChannelOrdering.positions(placing: moved, at: targetIndex + (after ? 1 : 0), among: siblings)
+        let newParent = moved.parentID == parent ? nil : parent
+        guard !positions.isEmpty || newParent != nil else { return }
+        // The moved channel first. (The session spaces longer renumberings out for the server's
+        // flood protection.)
+        var changes = positions.filter { $0.key != channelID }.sorted { $0.key < $1.key }
+        changes.insert((key: channelID, value: positions[channelID] ?? moved.position), at: 0)
+        treeLog.notice("Placing channel \(channelID) \(after ? "after" : "before") \(target): \(changes.count) change(s)")
+        let session = session
+        Task {
+            for change in changes {
+                await session.editChannel(
+                    change.key, position: change.value, parent: change.key == channelID ? newParent : nil
+                )
+            }
+        }
+    }
+
     func removeChannel(_ channelID: ChannelID) {
         let session = session
         Task { await session.removeChannel(channelID) }
     }
 
-    private func isDescendant(_ channelID: ChannelID, of ancestor: ChannelID) -> Bool {
+    func isDescendant(_ channelID: ChannelID, of ancestor: ChannelID) -> Bool {
         var current = model.channels[channelID]?.parentID
         while let id = current {
             if id == ancestor { return true }

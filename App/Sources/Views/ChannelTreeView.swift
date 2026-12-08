@@ -33,7 +33,11 @@ private struct ChannelNode: View {
     let id: ChannelID
     let connection: ConnectionModel
     @Binding var collapsed: Set<ChannelID>
-    @State private var isDropTarget = false
+    @State private var rowHeight: CGFloat = 20
+
+    private var dropZone: ChannelDropZone? {
+        connection.dropIndicator.flatMap { $0.target == id ? $0.zone : nil }
+    }
     @State private var showsDescription = false
     @State private var sheet: ChannelSheet?
     @State private var confirmsDelete = false
@@ -53,16 +57,21 @@ private struct ChannelNode: View {
                     connection.fetchDescription(of: channel)
                 }
                     .padding(.horizontal, 4)
-                    .background(isDropTarget ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 5))
+                    .background(dropZone == .into ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 5))
+                    .overlay(alignment: dropZone == .before ? .top : .bottom) {
+                        if dropZone == .before || dropZone == .after {
+                            InsertionLine().offset(y: dropZone == .before ? -3 : 3)
+                        }
+                    }
                     .contentShape(.rect)
-                    .dropDestination(for: String.self) { items, _ in
-                        let users = items.compactMap(TreeDrag.user(from:))
-                        users.forEach { connection.move($0, to: id) }
-                        let channels = items.compactMap(TreeDrag.channel(from:))
-                        channels.forEach { connection.moveChannel($0, to: id) }
-                        return !users.isEmpty || !channels.isEmpty
-                    } isTargeted: { isDropTarget = $0 }
-                    .modifier(ChannelDrag(channel: channel, enabled: id != ServerModel.rootChannelID && connection.can(.write, in: id)))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+                    .onDrop(of: [.plainText], delegate: ChannelDropDelegate(
+                        target: channel, connection: connection, rowHeight: rowHeight
+                    ))
+                    .modifier(ChannelDrag(
+                        channel: channel, connection: connection,
+                        enabled: id != ServerModel.rootChannelID && connection.can(.write, in: id)
+                    ))
                     .onTapGesture(count: 2) { connection.join(id) }
                     .contextMenu { ChannelMenu(channel: channel, connection: connection, sheet: $sheet, confirmsDelete: $confirmsDelete) {
                         showsDescription = true
@@ -215,7 +224,11 @@ private struct UserRow: View {
                 Identities › Export): without it you can't log in as this user again.
                 """)
         }
-        .draggable(TreeDrag.payload(for: user)) {
+        .onDrag {
+            connection.draggedChannel = nil
+            connection.dropIndicator = nil
+            return NSItemProvider(object: TreeDrag.payload(for: user) as NSString)
+        } preview: {
             Label(user.name, systemImage: "person.fill").padding(4)
         }
         // Dropping onto a user moves into that user's channel.

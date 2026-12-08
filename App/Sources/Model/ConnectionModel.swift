@@ -47,6 +47,15 @@ final class ConnectionModel {
     @ObservationIgnored var avatarSources: [SessionID: Data] = [:]
     @ObservationIgnored var requestedAvatars: Set<Data> = []
     @ObservationIgnored var sentOwnAvatar = false
+    /// The channel being dragged in the tree, if a channel drag is in progress (decides
+    /// whether a drop between channels means "place here").
+    @ObservationIgnored var draggedChannel: ChannelID?
+    /// Where a drop in the tree would land right now (one for the whole tree, so it can't be
+    /// left behind on a row).
+    var dropIndicator: ChannelDropIndicator?
+    /// Counts drag movements over the tree, to tell a real "left the tree" from SwiftUI
+    /// re-installing a row's drop target (see `ChannelDropDelegate.dropExited`).
+    @ObservationIgnored var dropActivity = 0
 
     // MARK: Voice
     /// Sessions currently heard (and ourselves while transmitting).
