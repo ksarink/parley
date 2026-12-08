@@ -18,16 +18,18 @@ public actor Session {
     public private(set) var state: SessionState = .idle
     public internal(set) var model = ServerModel()
     public private(set) var serverInfo = ServerInfo()
-    public private(set) var cryptParameters: CryptParameters?
+    public internal(set) var cryptParameters: CryptParameters?
     /// Voice packet format, from the lower of the server's and our protocol version.
     public private(set) var voiceProtocol: VoiceProtocol = .legacy
 
     private let eventsContinuation: AsyncStream<SessionEvent>.Continuation
-    private var channel: ControlChannel?
+    var channel: ControlChannel?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var udpPingTask: Task<Void, Never>?
     private var tcpPings = RunningStatistics()
+    var throttle = OutgoingThrottle()
+    var throttleTask: Task<Void, Never>?
     /// Callers waiting for a channel's ACL (see `fetchACL`), per channel.
     var aclRequests: [ChannelID: [UUID: CheckedContinuation<MumbleProto_ACL?, Never>]] = [:]
     private var warnedAboutSilence = false
@@ -309,37 +311,20 @@ public actor Session {
         queryPermissions(of: Array(model.channels.keys))
     }
 
-    private func handleCryptSetup(_ message: MumbleProto_CryptSetup) {
-        if message.hasKey, message.hasClientNonce, message.hasServerNonce {
-            // Initial key, or a re-key.
-            cryptParameters = CryptParameters(key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce)
-            if !configuration.allowsUDP {
-                Self.log.notice("UDP disabled; voice stays on TCP")
-            } else if let endpoints = channel?.endpoints {
-                voice.setUpUDP(
-                    key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce, endpoints: endpoints
-                )
-            }
-        } else if message.hasServerNonce {
-            // Answer to our resync request.
-            voice.resync(serverNonce: message.serverNonce)
-        } else if let nonce = voice.encryptNonce {
-            // The server lost sync with our packets and asks for our nonce.
-            var reply = MumbleProto_CryptSetup()
-            reply.clientNonce = nonce
-            send(.cryptSetup, reply)
-        }
-    }
-
     // MARK: - Sending
 
     func send(_ type: MessageType, _ message: some SwiftProtobuf.Message) {
         guard let channel, state.isActive else { return }
+        let frame: Frame
         do {
-            channel.send(try Frame(type, message))
+            frame = try Frame(type, message)
         } catch {
             Self.log.error("Failed to encode \(String(describing: type), privacy: .public): \(String(describing: error), privacy: .public)")
+            return
         }
+        guard OutgoingThrottle.isLimited(type) else { return channel.send(frame) }
+        throttle.submit(frame).forEach(channel.send)
+        scheduleThrottleDrain()
     }
 
     // MARK: - State
