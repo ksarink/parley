@@ -26,6 +26,18 @@ final class ConnectionModel {
     /// Last permission error, shown briefly.
     var notice: String?
 
+    // MARK: Conversations and statistics
+    /// Which conversation the chat shows: the channel, or private messages with someone.
+    var selectedConversation: Conversation = .channel { didSet { unread[selectedConversation] = nil } }
+    /// Open private conversations, in the order they started.
+    var privateConversations: [SessionID] = []
+    /// Names of conversation partners, kept after they disconnect.
+    var conversationNames: [SessionID: String] = [:]
+    /// Unread messages per conversation that isn't shown.
+    var unread: [Conversation: Int] = [:]
+    /// Latest connection statistics per user, as requested.
+    var userStatistics: [SessionID: UserStatistics] = [:]
+
     // MARK: Voice
     /// Sessions currently heard (and ourselves while transmitting).
     private(set) var talking: Set<SessionID> = []
@@ -138,19 +150,9 @@ final class ConnectionModel {
         }
     }
 
-    func sendMessage(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let channelID = ownUser?.channelID else { return }
-        let session = session
-        // Plain text: escaped so it isn't interpreted as HTML; URLs become links.
-        let escaped = RichText.html(fromPlainText: trimmed)
-        Task { await session.sendTextMessage(escaped, toChannel: channelID) }
-        if let own = ownUser {
-            chat.append(.message(ChatMessage(
-                date: Date(), sender: own.id, senderName: own.name,
-                channelIDs: [channelID], isPrivate: false, html: escaped
-            )))
-        }
+    /// Adds a message we sent to the chat.
+    func appendOwn(_ message: ChatMessage) {
+        chat.append(.message(message))
     }
 
     private func apply(_ event: SessionEvent) {
@@ -176,7 +178,10 @@ final class ConnectionModel {
             audio?.capture.setBitrate(Self.bitrate(forMaxBandwidth: info.maxBandwidth))
         case .textMessage(let message):
             chat.append(.message(message))
+            receivedMessage(message)
             onIncomingMessage?(message)
+        case .userStatistics(let statistics):
+            userStatistics[statistics.session] = statistics
         case .permissionDenied(let text): notice = text
         case .latency(let latency): self.latency = latency
         case .voiceRoute(let route): voiceRoute = route

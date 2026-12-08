@@ -4,7 +4,7 @@ import Observation
 import Synchronization
 
 /// Per-user volume and mute that only change what you hear, like desktop Mumble's "Local Volume
-/// Adjustment" and "Local Mute". Nobody else is told about them.
+/// Adjustment" and "Local Mute", and nicknames only you see. Nobody else is told about them.
 ///
 /// Remembered by certificate hash, so they survive reconnects and name changes. Users without
 /// a certificate (very rare) are remembered by name.
@@ -14,6 +14,8 @@ final class LocalUserSettings {
         /// Gain in decibels, within `LocalUserSettings.volumeRange`.
         var volume: Double = 0
         var isMuted = false
+        /// Your own name for this user, shown next to their real name.
+        var nickname: String?
     }
 
     static let volumeRange: ClosedRange<Double> = -30...30
@@ -39,6 +41,19 @@ final class LocalUserSettings {
     func setVolume(_ volume: Double, for user: User) {
         var entry = entry(for: user)
         entry.volume = min(Self.volumeRange.upperBound, max(Self.volumeRange.lowerBound, volume))
+        store(entry, for: user)
+    }
+
+    /// The nickname for a user, if one is set.
+    func nickname(for user: User) -> String? {
+        entries[Self.key(for: user)]?.nickname
+    }
+
+    /// Sets the nickname; empty removes it.
+    func setNickname(_ nickname: String, for user: User) {
+        var entry = entry(for: user)
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.nickname = trimmed.isEmpty ? nil : trimmed
         store(entry, for: user)
     }
 
