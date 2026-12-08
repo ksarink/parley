@@ -46,6 +46,9 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Parley
+        # The version comes from MARKETING_VERSION / CURRENT_PROJECT_VERSION above.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.social-networking
         NSMicrophoneUsageDescription: Parley needs the microphone so you can talk to people on the server.
         NSHumanReadableCopyright: "Copyright © The Parley Developers. BSD 3-Clause licence."
