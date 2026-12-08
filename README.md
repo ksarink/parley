@@ -105,6 +105,6 @@ Secrets, in the `release` environment (tags `v*` only):
 | `HOMEBREW_TAP_DEPLOY_KEY` or `HOMEBREW_TAP_TOKEN` | write access to ksarink/homebrew-tap |
 
 The fixed certificate keeps granted permissions (microphone, Accessibility) across updates; it
-doesn't satisfy Gatekeeper, which needs a Developer ID (PLAN.md, M6) — until then the cask
-removes the quarantine flag. Locally, `Tools/make-dist.sh` signs with the certificate when it
+doesn't satisfy Gatekeeper, which needs a Developer ID (PLAN.md, M6): until then macOS asks
+once ("Open Anyway"), and Homebrew carries that approval over to upgrades with the same signer. Locally, `Tools/make-dist.sh` signs with the certificate when it
 is in your keychain (double-click the .p12), otherwise ad hoc.

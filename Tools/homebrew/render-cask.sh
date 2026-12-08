@@ -22,16 +22,9 @@ cask "parley" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "Parley.app"
-
-  # Not signed with a Developer ID yet (PLAN.md, M6): without this, macOS blocks every new
-  # version until "Open Anyway" in System Settings › Privacy & Security. Remove once notarized.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/Parley.app"]
-  end
 
   zap trash: [
     "~/Library/Application Support/Parley",
@@ -40,5 +33,13 @@ cask "parley" do
     "~/Library/Preferences/de.flyingcodes.parley.plist",
     "~/Library/Saved Application State/de.flyingcodes.parley.savedState",
   ]
+
+  # Signed with a fixed, self-signed certificate (no Developer ID yet, PLAN.md, M6): macOS asks
+  # once. Upgrades keep that approval, as Homebrew checks the new version has the same signer.
+  caveats <<~EOS
+    Parley isn't notarized yet. The first time, macOS blocks it: open
+    System Settings › Privacy & Security and click "Open Anyway".
+    Later upgrades keep that approval.
+  EOS
 end
 CASK
