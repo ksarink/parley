@@ -15,7 +15,7 @@ struct PushToTalkAccessWarning: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("""
                             Push to talk only works while Parley is in front. For other apps, \
-                            allow Parley under Privacy & Security › Accessibility.
+                            allow Parley under Privacy & Security › \(PushToTalkMonitor.permissionName).
                             """)
                         .fixedSize(horizontal: false, vertical: true)
                         Button("Allow…", action: PushToTalkMonitor.requestAccessibility)

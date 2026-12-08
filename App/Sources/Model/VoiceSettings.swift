@@ -116,6 +116,14 @@ final class PushToTalkMonitor {
 
     private static let askedKey = "AskedForAccessibility"
 
+    /// The permission's name in System Settings: "Accessibility" until macOS 26, renamed in 27.
+    static var permissionName: String {
+        if #available(macOS 27, *) { "Device Control and Data Access" } else { "Accessibility" }
+    }
+
+    /// Where to find it, e.g. for help texts.
+    static var permissionPath: String { "System Settings › Privacy & Security › \(permissionName)" }
+
     /// Explains once ever why push to talk in other apps needs Accessibility, then (on
     /// Continue) shows macOS's own dialog, which also adds Parley to the list in System Settings.
     /// Later the Shortcuts settings show the state and the way to allow it.
@@ -128,13 +136,13 @@ final class PushToTalkMonitor {
         alert.informativeText = """
             Hold \(Self.keyName) to talk, also while you're in another app such as a game or \
             your browser. To notice that key in the background, macOS requires Parley to be \
-            allowed under Accessibility.
+            allowed under \(Self.permissionName).
 
             macOS only offers this as one broad permission. Parley uses it for nothing but the \
             \(Self.keyName) key: it doesn't read what you type and doesn't control other apps.
 
             Without it, push to talk works while Parley is in front. You can change this any \
-            time in System Settings › Privacy & Security › Accessibility.
+            time in \(Self.permissionPath).
             """
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Not Now")

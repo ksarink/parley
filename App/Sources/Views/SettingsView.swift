@@ -55,8 +55,8 @@ private struct ShortcutsTab: View {
             } footer: {
                 Text("""
                     Push to talk in other apps needs Parley to be allowed under Privacy & Security › \
-                    Accessibility. Choosing another key comes in a later version. The transmit mode \
-                    is under Audio.
+                    \(PushToTalkMonitor.permissionName). Choosing another key comes in a later \
+                    version. The transmit mode is under Audio.
                     """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
