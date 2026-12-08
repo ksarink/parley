@@ -1,0 +1,131 @@
+name: Release
+
+# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release): builds Parley.app, publishes
+# Parley-<version>.zip as a GitHub release and updates the Homebrew cask in ksarink/homebrew-tap.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: write   # create the release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26   # generated protobuf code needs Swift 6.2+
+    # Its secrets (signing certificate, tap access) are only given to runs for v* tags.
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [[ "$VERSION" == *-* ]]; then echo "PRERELEASE=1" >> "$GITHUB_ENV"; fi
+
+      - name: Tools
+        run: brew install xcodegen swiftlint
+
+      - name: Package tests
+        working-directory: Packages/ParleyKit
+        run: swift test
+
+      - name: Lint
+        run: swiftlint lint --strict
+
+      # The self-signed "Parley Release Signing" certificate, into a keychain of this run only.
+      - name: Signing certificate
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          if [[ -z "$P12_BASE64" || -z "$P12_PASSWORD" ]]; then
+            echo "::error::SIGNING_P12_BASE64 / SIGNING_P12_PASSWORD missing in the release environment."
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          P12="$RUNNER_TEMP/signing.p12"
+          echo "$P12_BASE64" | base64 --decode > "$P12"
+          security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$P12_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -P "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN" \
+            | awk '/"Parley Release Signing"/ { print $2; exit }')
+          [[ -n "$IDENTITY" ]] || { echo "::error::No \"Parley Release Signing\" identity in the certificate."; exit 1; }
+          echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: Tools/make-dist.sh
+
+      - name: Check the signature
+        run: |
+          codesign -d -r- dist/Parley.app 2>&1 | tee /dev/stderr \
+            | grep -q 'designated => identifier "de.flyingcodes.parley" and certificate root = H"'
+
+      - name: Check the version in the app
+        run: |
+          PLIST=dist/Parley.app/Contents/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$PLIST")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$PLIST")" = "$BUILD_NUMBER"
+
+      - name: Checksum
+        run: |
+          ZIP="dist/Parley-$VERSION.zip"
+          SHA256=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "$SHA256  Parley-$VERSION.zip" > "$ZIP.sha256"
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" \
+            --title "Parley $VERSION" --generate-notes --verify-tag \
+            ${PRERELEASE:+--prerelease}
+
+      # Access to ksarink/homebrew-tap: the secret HOMEBREW_TAP_DEPLOY_KEY (an SSH deploy key
+      # with write access, doesn't expire) or HOMEBREW_TAP_TOKEN (a fine-grained token with
+      # "Contents: read and write" on that repo only). Pre-releases don't update the cask.
+      - name: Update the Homebrew cask
+        if: env.PRERELEASE != '1'
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -n "$TAP_DEPLOY_KEY" ]]; then
+            KEY="$RUNNER_TEMP/tap_key"
+            (umask 077; printf '%s\n' "$TAP_DEPLOY_KEY" > "$KEY")
+            export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            git clone --depth 1 git@github.com:ksarink/homebrew-tap.git tap
+          elif [[ -n "$TAP_TOKEN" ]]; then
+            git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/ksarink/homebrew-tap.git" tap
+          else
+            echo "::warning::Neither HOMEBREW_TAP_DEPLOY_KEY nor HOMEBREW_TAP_TOKEN is set: the cask was not updated."
+            exit 0
+          fi
+          mkdir -p tap/Casks
+          Tools/homebrew/render-cask.sh "$VERSION" "$SHA256" > tap/Casks/parley.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/parley.rb
+          git diff --cached --quiet && { echo "Cask unchanged."; exit 0; }
+          git commit -m "chore(parley): update to $VERSION"
+          git push
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
+          rm -f "$RUNNER_TEMP/tap_key"

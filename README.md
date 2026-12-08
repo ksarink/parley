@@ -85,3 +85,26 @@ Third-party components and their licences:
 `THIRD_PARTY_NOTICES.txt` collects all of them. The app bundles it (Help › Acknowledgements),
 and the About window lists the components. After vendoring C libraries or updating Swift
 packages, regenerate it with `Tools/generate-notices.sh`.
+
+## Releasing
+
+Push a tag: `git tag v0.2.0 && git push origin v0.2.0` (`v0.2.0-beta.1` makes a pre-release).
+`.github/workflows/release.yml` tests, builds and signs Parley, publishes `Parley-<version>.zip`
+as a GitHub release and updates the cask in [ksarink/homebrew-tap](https://github.com/ksarink/homebrew-tap):
+
+```sh
+brew install --cask ksarink/tap/parley
+```
+
+Secrets, in the `release` environment (tags `v*` only):
+
+| Secret | What |
+|---|---|
+| `SIGNING_P12_BASE64` | `base64 -i parley-signing.p12`: the self-signed "Parley Release Signing" certificate |
+| `SIGNING_P12_PASSWORD` | its password |
+| `HOMEBREW_TAP_DEPLOY_KEY` or `HOMEBREW_TAP_TOKEN` | write access to ksarink/homebrew-tap |
+
+The fixed certificate keeps granted permissions (microphone, Accessibility) across updates; it
+doesn't satisfy Gatekeeper, which needs a Developer ID (PLAN.md, M6) — until then the cask
+removes the quarantine flag. Locally, `Tools/make-dist.sh` signs with the certificate when it
+is in your keychain (double-click the .p12), otherwise ad hoc.
