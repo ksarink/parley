@@ -2,7 +2,8 @@ import AVFoundation
 import MumbleAudio
 import SwiftUI
 
-/// Toolbar button with the audio settings: microphone, output and echo cancellation.
+/// Toolbar button with the transmit mode and the audio settings: microphone, output and echo
+/// cancellation.
 struct AudioButton: View {
     @Environment(AppModel.self) private var appModel
     @State private var isShown = false
@@ -12,9 +13,9 @@ struct AudioButton: View {
         Button {
             isShown.toggle()
         } label: {
-            Label("Audio", systemImage: "slider.horizontal.3")
+            Label("Transmit & Audio", systemImage: "waveform")
         }
-        .help("Microphone, output and echo cancellation")
+        .help("Transmit mode, microphone and output")
         .popover(isPresented: $isShown, arrowEdge: .bottom) {
             AudioPanel()
                 .environment(appModel)
@@ -30,20 +31,39 @@ struct AudioButton: View {
 }
 
 private struct AudioPanel: View {
+    @Environment(AppModel.self) private var appModel
+    @State private var transmitWidth: CGFloat = 0
+
     var body: some View {
+        @Bindable var appModel = appModel
         VStack(alignment: .leading, spacing: 16) {
-            MicrophoneSection()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Transmit").font(.headline)
+                Picker("Transmit", selection: $appModel.transmitMode) {
+                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                // Never squeezed: the panel grows to fit the three modes.
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { transmitWidth = $0 }
+            }
+            Divider()
+            MicrophoneSection(showsTransmit: false)
             Divider()
             OutputSection()
         }
         .padding(16)
-        .frame(width: 300)
+        // At least 340 pt; wider if the transmit modes need it (plus the padding).
+        .frame(width: max(340, transmitWidth + 32))
     }
 }
 
 // MARK: - Microphone
 
 struct MicrophoneSection: View {
+    /// The audio panel shows the transmit mode at its top instead.
+    var showsTransmit = true
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
@@ -61,8 +81,10 @@ struct MicrophoneSection: View {
                 step: 1, reset: 0, valueText: decibelText
             )
 
-            Picker("Transmit", selection: $appModel.transmitMode) {
-                ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+            if showsTransmit {
+                Picker("Transmit", selection: $appModel.transmitMode) {
+                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+                }
             }
 
             VStack(alignment: .leading, spacing: 4) {

@@ -13,6 +13,8 @@ struct ServerView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280)
         } detail: {
             ChatView(connection: connection)
+                // On the chat column, so the buttons can form two groups (see `toolbar`).
+                .toolbar { toolbar }
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -35,7 +37,6 @@ struct ServerView: View {
         // clickable copy: title and subtitle open the server information.
         .navigationTitle(title)
         .toolbar(removing: .title)
-        .toolbar { toolbar }
         // SwiftUI puts the buttons right after our title; the title stretches to push them right.
         .onAppear { MainWindowController.shared.setStretchesToolbarTitle(true) }
         .onDisappear { MainWindowController.shared.setStretchesToolbarTitle(false) }
@@ -73,19 +74,12 @@ struct ServerView: View {
     }
 
     private var subtitle: String {
+        // Version and voice route are in the server information it opens.
         var parts = [connection.address.host]
-        if let version = connection.serverInfo.version { parts.append(version.description) }
         if let latency = connection.latency {
             parts.append("\(Int(latency / .milliseconds(1))) ms")
         }
-        if connection.state == .connected {
-            parts.append("voice over \(connection.voiceRoute)")
-        }
         return parts.joined(separator: " · ")
-    }
-
-    private var transmitMode: Binding<TransmitMode> {
-        Binding { appModel.transmitMode } set: { appModel.transmitMode = $0 }
     }
 
     private var noticeBinding: Binding<Bool> {
@@ -101,27 +95,14 @@ struct ServerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .hidingSharedBackground()
+        // Two capsules: talking (push to talk, transmit & audio, mute, deafen), then the
+        // connection (access tokens, disconnect).
         ToolbarItemGroup(placement: .primaryAction) {
             let own = connection.ownUser
             if connection.transmitMode == .pushToTalk {
                 PushToTalkButton(connection: connection)
             }
-            Menu {
-                Picker("Transmit", selection: transmitMode) {
-                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label("Transmit Mode", systemImage: "waveform")
-            }
-            .help("Transmit mode")
             AudioButton()
-            Button {
-                editsAccessTokens = true
-            } label: {
-                Label("Access Tokens", systemImage: "key")
-            }
-            .help("Access tokens: passwords for protected channels")
             Toggle(isOn: Binding(get: { own?.isSelfMuted ?? false }, set: { _ in connection.toggleSelfMute() })) {
                 Label("Mute", systemImage: own?.isSelfMuted == true ? "mic.slash.fill" : "mic.fill")
             }
@@ -130,6 +111,19 @@ struct ServerView: View {
                 Label("Deafen", systemImage: own?.isSelfDeafened == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
             .help("Stop hearing others (also mutes)")
+        }
+        // Only works with the toolbar on the chat column: on the whole split view, SwiftUI
+        // puts the spacer into the sidebar's part.
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                editsAccessTokens = true
+            } label: {
+                Label("Access Tokens", systemImage: "key")
+            }
+            .help("Access tokens: passwords for protected channels")
             Button {
                 appModel.disconnect()
             } label: {
@@ -141,35 +135,6 @@ struct ServerView: View {
             }
             .help("Disconnect (⌘W)")
         }
-    }
-}
-
-/// Talks while held, like the push-to-talk key.
-private struct PushToTalkButton: View {
-    let connection: ConnectionModel
-
-    private var isTalking: Bool {
-        connection.model.ownSession.map(connection.talking.contains) ?? false
-    }
-
-    var body: some View {
-        Label("Push to Talk", systemImage: isTalking ? "mic.circle.fill" : "mic.circle")
-            .labelStyle(.titleAndIcon)
-            .foregroundStyle(isTalking ? .green : .primary)
-            // As tall as the toolbar buttons (36 pt), so a press anywhere on the item counts, not just
-            // on the text. Toolbars ignore `maxHeight: .infinity`.
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !connection.isPushToTalkPressed { connection.isPushToTalkPressed = true }
-                    }
-                    .onEnded { _ in connection.isPushToTalkPressed = false }
-            )
-            .help("Hold to talk, or hold \(PushToTalkMonitor.keyName)")
-            .accessibilityAddTraits(.isButton)
     }
 }
 
