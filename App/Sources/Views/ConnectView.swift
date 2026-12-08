@@ -46,15 +46,23 @@ struct ConnectView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            // The heart sits left of Connect; a hidden copy on the right keeps Connect centred.
             HStack(spacing: 12) {
-                FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
-                    .font(.title3)
-                    .disabled(!form.isValid)
+                favoriteToggle
                 Button("Connect", action: onConnect)
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.large)
                     .disabled(!form.isValid)
+                favoriteToggle
+                    .hidden()
+                    .accessibilityHidden(true)
             }
         }
+    }
+
+    private var favoriteToggle: some View {
+        FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
+            .font(.title3)
+            .disabled(!form.isValid)
     }
 }
