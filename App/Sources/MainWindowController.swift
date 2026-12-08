@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// What the main window's buttons do: the close button disconnects and quits Parley; the
@@ -6,6 +7,7 @@ import SwiftUI
 @MainActor
 final class MainWindowController: NSObject {
     static let shared = MainWindowController()
+    fileprivate static let log = Logger(subsystem: "Parley", category: "Window")
 
     private weak var window: NSWindow?
     private var observers: [NSObjectProtocol] = []
@@ -92,10 +94,18 @@ final class MainWindowController: NSObject {
     /// Brings the window (and the Dock icon) back. Returns false if there is no window yet.
     @discardableResult
     func show() -> Bool {
-        NSApp.setActivationPolicy(.regular)
-        guard let window else { return false }
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        guard let window else {
+            Self.log.notice("Show: no window yet")
+            return false
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        // Brings the window forward even if macOS doesn't let us activate (yet): after
+        // switching back from menu-bar-only, activating sometimes doesn't take.
+        window.orderFrontRegardless()
         NSApp.activate()
+        Self.log.notice("Show: active \(NSApp.isActive), window visible \(window.isVisible), key \(window.isKeyWindow)")
         return true
     }
 
@@ -120,12 +130,48 @@ struct MainWindowAccessor: NSViewRepresentable {
     }
 }
 
-/// Opening Parley again (Dock, Finder, Spotlight) while it is hidden brings the window back.
+/// Opening Parley again (Dock, Finder, Spotlight) brings the window back, also when it's
+/// hidden in the menu bar. Only one Parley runs: a second copy hands over and quits.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let showWindowNotification = Notification.Name("com.example.parley.showWindow")
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            guard let running = Self.otherRunningCopy() else { return }
+            MainWindowController.log.notice("Parley is already running (pid \(running.processIdentifier)); handing over")
+            // Let the running copy come forward (we were opened by the user, so we may), and
+            // ask it to show its window, which may be hidden in the menu bar.
+            NSApp.yieldActivation(to: running)
+            DistributedNotificationCenter.default().postNotificationName(
+                Self.showWindowNotification, object: nil, userInfo: nil, deliverImmediately: true
+            )
+            // Give the message a moment to leave before quitting.
+            RunLoop.current.run(until: .now + 0.3)
+            exit(0)
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.showWindowNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { _ = MainWindowController.shared.show() }
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
-            // If there's no window yet, let SwiftUI open one.
-            !MainWindowController.shared.show()
+            MainWindowController.log.notice("Reopen (visible windows: \(flag))")
+            // Only if there's no window yet may SwiftUI open one, so there's never a second.
+            return !MainWindowController.shared.show()
         }
+    }
+
+    @MainActor
+    private static func otherRunningCopy() -> NSRunningApplication? {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
+        let current = NSRunningApplication.current.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first { $0.processIdentifier != current && !$0.isTerminated }
     }
 }
