@@ -29,6 +29,15 @@ extension Session {
         send(.userState, message)
     }
 
+    /// Sets our own comment (HTML; empty removes it). The server may refuse one that is too long.
+    public func setOwnComment(_ html: String) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.comment = html
+        send(.userState, message)
+    }
+
     /// Asks the server for the full comments of these users; they arrive as `UserState` updates.
     public func requestComments(of sessions: [SessionID]) {
         guard !sessions.isEmpty else { return }

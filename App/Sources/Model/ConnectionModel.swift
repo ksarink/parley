@@ -144,6 +144,23 @@ final class ConnectionModel {
         updateLocalGains()
     }
 
+    /// Sets our comment from plain text (line breaks kept); empty removes it.
+    func setOwnComment(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let html = Self.escapeHTML(trimmed)
+        let session = session
+        Task { await session.setOwnComment(html) }
+    }
+
+    /// Plain text as Mumble HTML: escaped so it isn't interpreted, line breaks as `<br>`.
+    static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\n", with: "<br>")
+    }
+
     /// Fetches the user's comment if the server only sent its hash.
     func fetchComment(of user: User) {
         guard user.hasUnfetchedComment else { return }
@@ -160,11 +177,7 @@ final class ConnectionModel {
         guard !trimmed.isEmpty, let channelID = ownUser?.channelID else { return }
         let session = session
         // Plain text: escape so the server/other clients don't interpret it as HTML.
-        let escaped = trimmed
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\n", with: "<br>")
+        let escaped = Self.escapeHTML(trimmed)
         Task { await session.sendTextMessage(escaped, toChannel: channelID) }
         if let own = ownUser {
             chat.append(.message(ChatMessage(

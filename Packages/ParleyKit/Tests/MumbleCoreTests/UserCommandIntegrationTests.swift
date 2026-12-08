@@ -90,19 +90,23 @@ struct UserCommandIntegrationTests {
         Task { await author.connect() }
         #expect(await eventually { await author.state == .connected })
         let comment = "<p>" + String(repeating: "A long comment. ", count: 20) + "</p>"
-        var update = MumbleProto_UserState()
-        update.session = try #require(await author.model.ownSession)
-        update.comment = comment
-        await author.send(.userState, update)
+        let authorSession = try #require(await author.model.ownSession)
+        await author.setOwnComment(comment)
 
         let reader = session(port: port, username: "parley-reader-\(port)")
         Task { await reader.connect() }
         #expect(await eventually { await reader.state == .connected })
-        let authorSession = update.session
         #expect(await eventually { await reader.model.users[authorSession]?.hasUnfetchedComment == true })
 
         await reader.requestComments(of: [authorSession])
         #expect(await eventually { await reader.model.users[authorSession]?.comment == comment })
+
+        // Removing it reaches others too.
+        await author.setOwnComment("")
+        #expect(await eventually {
+            let user = await reader.model.users[authorSession]
+            return user?.comment.isEmpty == true && user?.commentHash == nil
+        })
 
         await reader.disconnect()
         await author.disconnect()

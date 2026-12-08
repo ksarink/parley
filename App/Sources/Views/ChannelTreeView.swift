@@ -82,6 +82,7 @@ private struct UserRow: View {
     let connection: ConnectionModel
     @State private var showsVolume = false
     @State private var showsComment = false
+    @State private var editsComment = false
 
     private var isSelf: Bool { user.id == connection.model.ownSession }
     private var isTalking: Bool { connection.talking.contains(user.id) }
@@ -106,7 +107,6 @@ private struct UserRow: View {
             Spacer(minLength: 4)
             statusIcons
         }
-        .help(HTMLText.plainText(user.comment))
         .contentShape(.rect)
         .contextMenu { menu }
         .draggable(UserDrag.payload(for: user)) {
@@ -120,6 +120,10 @@ private struct UserRow: View {
         }
         .popover(isPresented: $showsVolume, arrowEdge: .trailing) {
             LocalVolumeView(user: user, connection: connection)
+        }
+        .popover(isPresented: $editsComment, arrowEdge: .trailing) {
+            EditCommentView(user: user, connection: connection) { editsComment = false }
+                .onAppear { connection.fetchComment(of: user) }
         }
         .popover(isPresented: $showsComment, arrowEdge: .trailing) {
             CommentView(user: user)
@@ -137,6 +141,9 @@ private struct UserRow: View {
         }
         Button("View Comment…") { showsComment = true }
             .disabled(!hasComment)
+        if isSelf {
+            Button(hasComment ? "Edit Comment…" : "Add Comment…") { editsComment = true }
+        }
     }
 
     @ViewBuilder private var statusIcons: some View {
@@ -155,7 +162,7 @@ private struct UserRow: View {
                 icon(local.volume > 0 ? "speaker.wave.3.fill" : "speaker.wave.1.fill", .secondary,
                      "Volume for you: \(LocalVolumeView.format(local.volume))")
             }
-            if hasComment { icon("text.bubble", .secondary, "Has a comment") }
+            if hasComment { CommentBadge(user: user, connection: connection) }
             if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
         .font(.caption)
@@ -242,5 +249,91 @@ private enum UserDrag {
     static func session(from text: String) -> SessionID? {
         guard text.hasPrefix(prefix) else { return nil }
         return SessionID(text.dropFirst(prefix.count))
+    }
+}
+
+/// Our own comment as plain text. Formatting set in desktop Mumble becomes plain text.
+private struct EditCommentView: View {
+    let user: User
+    let connection: ConnectionModel
+    let onDone: () -> Void
+    @State private var text = ""
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Your Comment").font(.headline)
+            Text("Everyone on the server can read it.").font(.caption).foregroundStyle(.secondary)
+            if user.hasUnfetchedComment && !loaded {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                TextEditor(text: $text)
+                    .font(.body)
+                    .frame(height: 120)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(.background, in: .rect(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+            }
+            HStack {
+                if !user.comment.isEmpty || user.commentHash != nil {
+                    Button("Remove", role: .destructive) {
+                        connection.setOwnComment("")
+                        onDone()
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: onDone)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    connection.setOwnComment(text)
+                    onDone()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(user.hasUnfetchedComment && !loaded)
+            }
+        }
+        .padding()
+        .frame(width: 340)
+        .onAppear(perform: load)
+        .onChange(of: user.comment) { load() }
+    }
+
+    /// Fills the editor once the text is known (it may still be fetched from the server).
+    private func load() {
+        guard !loaded, !user.hasUnfetchedComment else { return }
+        text = HTMLText.plainText(user.comment)
+        loaded = true
+    }
+}
+
+/// Speech bubble for a user with a comment; resting the mouse on it shows the comment.
+private struct CommentBadge: View {
+    let user: User
+    let connection: ConnectionModel
+    @State private var isHovering = false
+    @State private var showsComment = false
+
+    var body: some View {
+        Image(systemName: "text.bubble")
+            .foregroundStyle(.secondary)
+            .contentShape(.rect)
+            .onHover { hovering in
+                isHovering = hovering
+                guard hovering else {
+                    showsComment = false
+                    return
+                }
+                // A short delay, like a tooltip, so moving the mouse across doesn't flash it.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    if isHovering { showsComment = true }
+                }
+            }
+            .popover(isPresented: $showsComment, arrowEdge: .trailing) {
+                CommentView(user: user)
+                    .onAppear { connection.fetchComment(of: user) }
+            }
+            .accessibilityLabel("Has a comment")
     }
 }
