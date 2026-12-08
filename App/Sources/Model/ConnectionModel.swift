@@ -38,6 +38,8 @@ final class ConnectionModel {
     var unread: [Conversation: Int] = [:]
     /// Latest connection statistics per user, as requested.
     var userStatistics: [SessionID: UserStatistics] = [:]
+    /// Users whose statistics the server refuses us (we may not enter their channel).
+    var statisticsDenied: Set<SessionID> = []
     /// Decoded avatars per user.
     var avatarImages: [SessionID: NSImage] = [:]
     /// Where our own avatar is kept, and for which identity.
@@ -197,6 +199,9 @@ final class ConnectionModel {
             onIncomingMessage?(message)
         case .userStatistics(let statistics):
             userStatistics[statistics.session] = statistics
+            statisticsDenied.remove(statistics.session)
+        case .userStatisticsDenied(let user):
+            statisticsDenied.insert(user)
         case .permissionDenied(let text): notice = text
         case .latency(let latency): self.latency = latency
         case .voiceRoute(let route): voiceRoute = route

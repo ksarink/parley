@@ -32,6 +32,8 @@ public actor Session {
     var throttleTask: Task<Void, Never>?
     /// Callers waiting for a channel's ACL (see `fetchACL`), per channel.
     var aclRequests: [ChannelID: [UUID: CheckedContinuation<MumbleProto_ACL?, Never>]] = [:]
+    /// When we last asked for each user's statistics, to recognise the server's refusal.
+    var statisticsRequests: [SessionID: ContinuousClock.Instant] = [:]
     private var warnedAboutSilence = false
     private var lastReceived = ContinuousClock.now
     private let clock = ContinuousClock()
@@ -261,7 +263,11 @@ public actor Session {
 
             case .permissionDenied:
                 let message = try MumbleProto_PermissionDenied(serializedBytes: frame.payload)
-                emit(.permissionDenied(Self.describe(message)))
+                if let refused = refusedStatistics(message) {
+                    emit(.userStatisticsDenied(refused)) // asked by us, not something the user did
+                } else {
+                    emit(.permissionDenied(Self.describe(message)))
+                }
 
             case .ping:
                 let message = try MumbleProto_Ping(serializedBytes: frame.payload)

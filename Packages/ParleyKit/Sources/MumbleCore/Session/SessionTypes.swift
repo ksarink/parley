@@ -191,6 +191,8 @@ public enum SessionEvent: Sendable {
     case textMessage(ChatMessage)
     case permissionDenied(String)
     case userStatistics(UserStatistics)
+    /// The server won't give this user's statistics: we may not enter their channel.
+    case userStatisticsDenied(SessionID)
     /// Round-trip time of the TCP control connection.
     case latency(Duration)
     /// Voice moved between UDP and the TCP tunnel.

@@ -61,6 +61,11 @@ struct UserInfoView: View {
                     InfoRow("Registered", user.userID == nil ? "No" : "Yes")
                     InfoRow("Certificate", stats.strongCertificate.map { $0 ? "Signed by a trusted authority" : "Self-signed" })
                 }
+            } else if connection.statisticsDenied.contains(user.id) {
+                Text("Connection details aren't available: you may not enter their channel.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -71,8 +76,9 @@ struct UserInfoView: View {
         .frame(width: 360, alignment: .leading)
         .onAppear { connection.fetchComment(of: user) }
         .task {
-            // Refresh while shown.
-            while !Task.isCancelled {
+            // Refresh while shown; stop when the server refuses (it would every time).
+            connection.statisticsDenied.remove(user.id)
+            while !Task.isCancelled, !connection.statisticsDenied.contains(user.id) {
                 connection.requestStatistics(of: user.id)
                 try? await Task.sleep(for: .seconds(3))
             }

@@ -186,6 +186,19 @@ extension Session {
     public func requestStatistics(of userSession: SessionID) {
         var message = MumbleProto_UserStats()
         message.session = userSession
+        statisticsRequests[userSession] = .now
         send(.userStats, message)
+    }
+
+    /// The user whose statistics this refusal is about, if it is one. Servers answer a
+    /// statistics request with "no Enter permission" in the user's channel when we may not
+    /// enter it (desktop Mumble just shows nothing then).
+    func refusedStatistics(_ denial: MumbleProto_PermissionDenied) -> SessionID? {
+        guard denial.type == .permission, denial.permission == Permissions.enter.rawValue else { return nil }
+        let recent = ContinuousClock.now - .seconds(10)
+        statisticsRequests = statisticsRequests.filter { $0.value > recent }
+        let refused = statisticsRequests.keys.first { model.users[$0]?.channelID == denial.channelID }
+        if let refused { statisticsRequests[refused] = nil }
+        return refused
     }
 }
