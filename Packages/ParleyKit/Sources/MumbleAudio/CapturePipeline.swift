@@ -23,6 +23,8 @@ public final class CapturePipeline: @unchecked Sendable {
     private let transmitting = Atomic<Bool>(false)
     private let automaticGainEnabled = Atomic<Bool>(true)
     private let levelBits = Atomic<UInt32>(Float(-100).bitPattern)
+    private let volumeBits = Atomic<UInt32>(Float(0).bitPattern)
+    private let monitoring = Atomic<Bool>(false)
 
     // Queue-confined state.
     private let queue = DispatchQueue(label: "parley.capture", qos: .userInteractive)
@@ -34,8 +36,10 @@ public final class CapturePipeline: @unchecked Sendable {
     private var scratch: [Float] = []
     private var frameCounter: UInt64 = 0
     private var wasTransmitting = false
+    private var wasMonitoring = false
     private var automaticGain = AutomaticGain()
     private var packetHandler: (@Sendable (EncodedVoice) -> Void)?
+    private var monitorHandler: (@Sendable (EncodedVoice) -> Void)?
 
     /// Samples per packet: 20 ms, like desktop Mumble's default.
     static let packetSamples = 960
@@ -64,11 +68,29 @@ public final class CapturePipeline: @unchecked Sendable {
         set { automaticGainEnabled.store(newValue, ordering: .relaxed) }
     }
 
-    /// Input level of the last 20 ms in dBFS (−100 … 0), after automatic gain.
+    /// Extra microphone volume in dB, applied after automatic gain. Loud peaks are softly
+    /// limited instead of clipped.
+    public var volume: Float {
+        get { Float(bitPattern: volumeBits.load(ordering: .relaxed)) }
+        set { volumeBits.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+
+    /// While true, audio is encoded and handed to the monitor handler, whether or not we
+    /// transmit: for hearing yourself as others do.
+    public var isMonitoring: Bool {
+        get { monitoring.load(ordering: .relaxed) }
+        set { monitoring.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Input level of the last 20 ms in dBFS (−100 … 0), after automatic gain and volume.
     public var level: Float { Float(bitPattern: levelBits.load(ordering: .relaxed)) }
 
     public func setPacketHandler(_ handler: (@Sendable (EncodedVoice) -> Void)?) {
         queue.async { self.packetHandler = handler }
+    }
+
+    public func setMonitorHandler(_ handler: (@Sendable (EncodedVoice) -> Void)?) {
+        queue.async { self.monitorHandler = handler }
     }
 
     public func setBitrate(_ bitrate: Int32) {
@@ -111,6 +133,7 @@ public final class CapturePipeline: @unchecked Sendable {
         timer = nil
         // A transmission cut off here ends without terminator; receivers time out on their own.
         wasTransmitting = false
+        wasMonitoring = false
     }
 
     private func drop(_ count: Int) {
@@ -166,6 +189,7 @@ public final class CapturePipeline: @unchecked Sendable {
         if automaticGainEnabled.load(ordering: .relaxed) {
             automaticGain.process(&chunk, seconds: Float(chunk.count) / Float(OpusFormat.sampleRate))
         }
+        Self.applyVolume(volume, to: &chunk)
         let frameNumber = frameCounter
         // Count frames even while not transmitting, so a new transmission never reuses frame
         // numbers that receivers might still have in their jitter buffers.
@@ -176,10 +200,35 @@ public final class CapturePipeline: @unchecked Sendable {
         levelBits.store(decibels.bitPattern, ordering: .relaxed)
 
         let transmit = transmitting.load(ordering: .relaxed)
-        defer { wasTransmitting = transmit }
-        guard transmit || wasTransmitting, let handler = packetHandler else { return }
-        guard let opus = try? encoder.encode(chunk) else { return }
-        handler(EncodedVoice(opus: Data(opus), frameNumber: frameNumber, isTerminator: !transmit))
+        let monitor = monitoring.load(ordering: .relaxed)
+        defer {
+            wasTransmitting = transmit
+            wasMonitoring = monitor
+        }
+        let sends = (transmit || wasTransmitting) && packetHandler != nil
+        let monitors = (monitor || wasMonitoring) && monitorHandler != nil
+        guard sends || monitors, let encoded = try? encoder.encode(chunk) else { return }
+        let opus = Data(encoded)
+        if sends { packetHandler?(EncodedVoice(opus: opus, frameNumber: frameNumber, isTerminator: !transmit)) }
+        if monitors { monitorHandler?(EncodedVoice(opus: opus, frameNumber: frameNumber, isTerminator: !monitor)) }
+    }
+
+    /// Multiplies by `decibels` of gain; above 0.8 the signal bends smoothly towards 1 instead of
+    /// clipping.
+    static func applyVolume(_ decibels: Float, to samples: inout [Float]) {
+        guard decibels != 0 else { return }
+        let factor = pow(10, decibels / 20)
+        let knee: Float = 0.8
+        for index in samples.indices {
+            let value = samples[index] * factor
+            let magnitude = abs(value)
+            if magnitude > knee {
+                let limited = knee + (1 - knee) * tanh((magnitude - knee) / (1 - knee))
+                samples[index] = value < 0 ? -limited : limited
+            } else {
+                samples[index] = value
+            }
+        }
     }
 }
 

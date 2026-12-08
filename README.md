@@ -42,6 +42,19 @@ docker compose -f Tools/test-server/docker-compose.yml up -d
 cd Packages/ParleyKit && PARLEY_INTEGRATION=1 swift test
 ```
 
+## Logs
+
+Parley writes to the macOS unified log under the subsystem `Parley` (categories `Session`,
+`Network`, `Audio`): connects, disconnects with reason, timeouts, network path changes, audio
+start/stop. Use the full path — in zsh, `log` is a shell builtin:
+
+```sh
+/usr/bin/log show --last 1h --predicate 'subsystem == "Parley"' --info   # past hour
+/usr/bin/log stream --predicate 'subsystem == "Parley"' --info           # live
+```
+
+Add `--debug` to also see ping round-trip times (only while streaming).
+
 ## Updating dependencies
 
 - **Protocol**: copy `src/Mumble.proto` + `src/MumbleUDP.proto` from upstream mumble into

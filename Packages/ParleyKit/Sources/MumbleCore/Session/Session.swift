@@ -25,6 +25,7 @@ public actor Session {
     private var channel: ControlChannel?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var warnedAboutSilence = false
     private var lastReceived = ContinuousClock.now
     private let clock = ContinuousClock()
     private let start = ContinuousClock.now
@@ -35,6 +36,8 @@ public actor Session {
     static let pingInterval: Duration = .seconds(5)
     /// Give up when nothing was received for this long.
     static let receiveTimeout: Duration = .seconds(30)
+    /// Log a warning when the server has been silent this long (it normally answers pings at once).
+    static let silenceWarning: Duration = .seconds(10)
     /// Give up when the initial sync does not finish within this time.
     static let syncTimeout: Duration = .seconds(20)
 
@@ -52,6 +55,7 @@ public actor Session {
     public func connect() async {
         guard state == .idle else { return }
         setState(.connecting)
+        Self.log.notice("Connecting to \(self.endpoint, privacy: .public) (client certificate: \(self.configuration.identity != nil))")
 
         let channel = ControlChannel(
             host: configuration.address.host,
@@ -68,6 +72,7 @@ public actor Session {
         }
         guard state == .connecting else { return } // disconnected while connecting
 
+        Self.log.notice("TLS established with \(self.endpoint, privacy: .public); authenticating")
         setState(.synchronizing)
         lastReceived = clock.now
         receiveTask = Task { [weak self] in await self?.receiveLoop(channel) }
@@ -78,6 +83,7 @@ public actor Session {
     }
 
     public func disconnect() {
+        Self.log.notice("Disconnect requested by user")
         end(.userRequested)
     }
 
@@ -110,6 +116,11 @@ public actor Session {
     private func receiveLoop(_ channel: ControlChannel) async {
         do {
             for try await batch in channel.frames {
+                if warnedAboutSilence {
+                    warnedAboutSilence = false
+                    let gap = (clock.now - lastReceived).logDescription
+                    Self.log.notice("Data from server again after \(gap, privacy: .public)")
+                }
                 lastReceived = clock.now
                 var modelChanged = false
                 for frame in batch {
@@ -136,8 +147,16 @@ public actor Session {
             if state == .synchronizing, clock.now - connectStarted > Self.syncTimeout {
                 return end(.timedOut)
             }
-            if clock.now - lastReceived > Self.receiveTimeout {
+            let silence = clock.now - lastReceived
+            if silence > Self.receiveTimeout {
+                let quiet = silence.logDescription
+                Self.log.error("Nothing received from \(self.endpoint, privacy: .public) for \(quiet, privacy: .public); giving up")
                 return end(.timedOut)
+            }
+            if silence > Self.silenceWarning, !warnedAboutSilence {
+                // Pings are answered within milliseconds; this means the path is stalling.
+                warnedAboutSilence = true
+                Self.log.warning("Nothing received from \(self.endpoint, privacy: .public) for \(silence.logDescription, privacy: .public)")
             }
             var ping = MumbleProto_Ping()
             ping.timestamp = timestamp()
@@ -166,6 +185,11 @@ public actor Session {
                 serverInfo.release = message.release
                 serverInfo.os = message.os
                 voiceProtocol = VoiceProtocol(negotiated: min(serverInfo.version ?? .client, .client))
+                Self.log.notice("""
+                    Server \(self.serverInfo.version?.description ?? "unknown", privacy: .public) \
+                    (\(self.serverInfo.release, privacy: .public), \(self.serverInfo.os, privacy: .public)); \
+                    voice format: \(String(describing: self.voiceProtocol), privacy: .public)
+                    """)
                 emit(.serverInfo(serverInfo))
 
             case .reject:
@@ -179,6 +203,10 @@ public actor Session {
                 if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
                 emit(.serverInfo(serverInfo))
                 if let channel { voice.open(channel: channel, format: voiceProtocol) }
+                Self.log.notice("""
+                    Connected as session \(message.session); max bandwidth \
+                    \(self.serverInfo.maxBandwidth.map(String.init) ?? "unlimited", privacy: .public)
+                    """)
                 setState(.connected)
                 return true
 
@@ -241,7 +269,9 @@ public actor Session {
             case .ping:
                 let message = try MumbleProto_Ping(serializedBytes: frame.payload)
                 if message.hasTimestamp, message.timestamp <= timestamp() {
-                    emit(.latency(.microseconds(Int64(timestamp() - message.timestamp))))
+                    let latency = Duration.microseconds(Int64(timestamp() - message.timestamp))
+                    Self.log.debug("Ping \(latency.logMilliseconds, privacy: .public)")
+                    emit(.latency(latency))
                 }
 
             case .udpTunnel:
@@ -256,7 +286,8 @@ public actor Session {
                 break // Not needed yet.
             }
         } catch {
-            Self.log.error("Ignoring malformed \(String(describing: type)) message: \(error)")
+            let detail = String(describing: error)
+            Self.log.error("Ignoring malformed \(String(describing: type), privacy: .public) message: \(detail, privacy: .public)")
         }
         return false
     }
@@ -287,7 +318,7 @@ public actor Session {
         do {
             channel.send(try Frame(type, message))
         } catch {
-            Self.log.error("Failed to encode \(String(describing: type)): \(error)")
+            Self.log.error("Failed to encode \(String(describing: type), privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -301,6 +332,17 @@ public actor Session {
 
     private func end(_ reason: DisconnectReason) {
         guard state.isActive || state == .idle else { return }
+        let connectedFor = (clock.now - start).logDescription
+        let quietFor = (clock.now - lastReceived).logDescription
+        if reason == .userRequested {
+            Self.log.notice("Session ended: \(reason.description, privacy: .public) (after \(connectedFor, privacy: .public))")
+        } else {
+            Self.log.error("""
+                Session ended: \(reason.description, privacy: .public); \
+                state: \(String(describing: self.state), privacy: .public), after \(connectedFor, privacy: .public), \
+                last data \(quietFor, privacy: .public) ago
+                """)
+        }
         setState(.disconnected(reason))
         voice.close()
         pingTask?.cancel()
@@ -319,6 +361,8 @@ public actor Session {
     private func emit(_ event: SessionEvent) {
         eventsContinuation.yield(event)
     }
+
+    private var endpoint: String { "\(configuration.address.host):\(configuration.address.port)" }
 
     /// Microseconds since the session was created; echoed back by the server in pings.
     private func timestamp() -> UInt64 {

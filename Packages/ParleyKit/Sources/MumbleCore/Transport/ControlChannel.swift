@@ -1,6 +1,7 @@
 import Crypto
 import Foundation
 import Network
+import os
 import Security
 
 public enum ControlChannelError: Error, Sendable, Equatable {
@@ -33,6 +34,9 @@ final class ControlChannel: @unchecked Sendable {
     private let trustCheck: TrustCheck
     private var readyContinuation: CheckedContinuation<Void, Error>?
     private var isFinished = false
+    private var wasNotViable = false
+
+    private static let log = Logger(subsystem: "Parley", category: "Network")
 
     init(host: String, port: UInt16, identity: ClientIdentity?, trust: any ServerTrustEvaluating) {
         self.host = host
@@ -64,6 +68,10 @@ final class ControlChannel: @unchecked Sendable {
             using: NWParameters(tls: tls, tcp: tcp)
         )
         connection.stateUpdateHandler = { [weak self] state in self?.handle(state) }
+        connection.viabilityUpdateHandler = { [weak self] isViable in self?.handleViability(isViable) }
+        connection.pathUpdateHandler = { path in
+            Self.log.info("Path to \(host, privacy: .public) changed: \(Self.describe(path), privacy: .public)")
+        }
     }
 
     /// Connects and completes the TLS handshake.
@@ -78,7 +86,9 @@ final class ControlChannel: @unchecked Sendable {
 
     func send(_ frame: Frame) {
         connection.send(content: frame.encoded, completion: .contentProcessed { [weak self] error in
-            if let error { self?.fail(.connectionFailed(error.localizedDescription)) }
+            guard let self, let error else { return }
+            Self.log.error("Send to \(self.host, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            fail(.connectionFailed(error.localizedDescription))
         })
     }
 
@@ -94,11 +104,17 @@ final class ControlChannel: @unchecked Sendable {
     private func handle(_ state: NWConnection.State) {
         switch state {
         case .ready:
+            let remote = connection.currentPath?.remoteEndpoint.map { "\($0)" } ?? "?"
+            Self.log.notice("""
+                Connected to \(self.host, privacy: .public) at \(remote, privacy: .public) \
+                via \(self.connection.currentPath.map(Self.describe) ?? "?", privacy: .public)
+                """)
             readyContinuation?.resume()
             readyContinuation = nil
             receive()
         case .failed(let error), .waiting(let error):
             // `.waiting` means no route / refused; for an interactive client that is a failure.
+            Self.log.error("Connection to \(self.host, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             if let rejected = trustCheck.rejectedCertificate {
                 fail(.untrustedCertificate(rejected))
             } else {
@@ -111,6 +127,17 @@ final class ControlChannel: @unchecked Sendable {
         }
     }
 
+    /// Not viable = macOS thinks the path can't carry data right now (e.g. Wi-Fi gone).
+    private func handleViability(_ isViable: Bool) {
+        if !isViable {
+            wasNotViable = true
+            Self.log.warning("Connection to \(self.host, privacy: .public) is not viable")
+        } else if wasNotViable {
+            wasNotViable = false
+            Self.log.notice("Connection to \(self.host, privacy: .public) is viable again")
+        }
+    }
+
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self else { return }
@@ -119,11 +146,18 @@ final class ControlChannel: @unchecked Sendable {
                     let decoded = try decoder.decode(data)
                     if !decoded.isEmpty { framesContinuation.yield(decoded) }
                 } catch {
+                    Self.log.error("Bad data from \(self.host, privacy: .public): \(String(describing: error), privacy: .public)")
                     return fail(.framing(error))
                 }
             }
-            if let error { return fail(.connectionFailed(Self.describe(error))) }
-            if isComplete { return fail(.closedByServer) }
+            if let error {
+                Self.log.error("Receive from \(self.host, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                return fail(.connectionFailed(Self.describe(error)))
+            }
+            if isComplete {
+                Self.log.notice("Server \(self.host, privacy: .public) closed the connection")
+                return fail(.closedByServer)
+            }
             receive()
         }
     }
@@ -143,10 +177,25 @@ final class ControlChannel: @unchecked Sendable {
         framesContinuation.finish(throwing: error)
     }
 
+    private static func describe(_ path: NWPath) -> String {
+        let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
+        let family = path.remoteEndpoint.map { endpoint -> String in
+            if case .hostPort(.ipv6, _) = endpoint { return "IPv6" }
+            if case .hostPort(.ipv4, _) = endpoint { return "IPv4" }
+            return "?"
+        } ?? "?"
+        return "\(path.status), \(family), interfaces [\(interfaces)]\(path.isExpensive ? ", expensive" : "")"
+    }
+
     private static func describe(_ error: NWError) -> String {
         switch error {
         case .tls(let status):
             (SecCopyErrorMessageString(status, nil) as String?) ?? "TLS error \(status)"
+        case .posix(let code):
+            // "Connection refused", "Network is unreachable", …
+            String(cString: strerror(code.rawValue))
+        case .dns:
+            "The server name could not be found."
         default:
             error.localizedDescription
         }

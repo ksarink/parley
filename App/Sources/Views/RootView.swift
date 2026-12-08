@@ -9,7 +9,8 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if let connection = appModel.connection, connection.state.isActive || connection.state == .idle {
+            if let connection = appModel.connection,
+               connection.state.isActive || connection.state == .idle || appModel.reconnect != nil {
                 ServerView(connection: connection)
             } else {
                 ConnectView(form: $form, error: disconnectMessage) {

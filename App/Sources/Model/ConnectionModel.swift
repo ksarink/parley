@@ -20,6 +20,8 @@ final class ConnectionModel {
     /// Why audio is unavailable or limited, if it is.
     private(set) var audioProblem: String?
     var transmitMode: TransmitMode { didSet { updateAudio() } }
+    /// Record-then-play check of your own voice; `nil` without audio.
+    let microphoneTest: MicrophoneTest?
     /// Push-to-talk key or button held.
     var isPushToTalkPressed = false { didSet { updateAudio() } }
 
@@ -31,11 +33,20 @@ final class ConnectionModel {
     @ObservationIgnored private var audioAttached = false
     @ObservationIgnored private var talkingTask: Task<Void, Never>?
 
+    // MARK: Reconnect support
+    /// Where to put ourselves back after a reconnect; applied once, right after connecting.
+    @ObservationIgnored var restore: RestoreState?
+    /// Told about every state change (the app uses it to reconnect).
+    @ObservationIgnored var onStateChange: ((SessionState) -> Void)?
+    /// Whether this connection ever got fully connected.
+    @ObservationIgnored private(set) var wasConnected = false
+
     /// `audio` is shared by all connections, but only one at a time uses it.
     init(configuration: SessionConfiguration, audio: AudioEngine?, transmitMode: TransmitMode) {
         address = configuration.address
         self.audio = audio
         self.transmitMode = transmitMode
+        microphoneTest = audio.map(MicrophoneTest.init)
         var configuration = configuration
         if let mixer = audio?.mixer {
             // Called serially from the session actor, as the mixer requires.
@@ -48,6 +59,7 @@ final class ConnectionModel {
             }
         }
         session = Session(configuration: configuration)
+        microphoneTest?.onPhaseChange = { [weak self] in self?.updateAudio() }
     }
 
     var ownUser: User? { model.ownUser }
@@ -113,17 +125,52 @@ final class ConnectionModel {
         switch event {
         case .state(let state):
             self.state = state
+            if state == .connected { wasConnected = true }
             if !state.isActive, state != .idle { detachAudio() }
             updateAudio()
+            applyRestoreIfReady()
+            onStateChange?(state)
         case .model(let model):
             self.model = model
             updateAudio()
+            applyRestoreIfReady()
         case .serverInfo(let info):
             serverInfo = info
             audio?.capture.setBitrate(Self.bitrate(forMaxBandwidth: info.maxBandwidth))
         case .textMessage(let message): messages.append(message)
         case .permissionDenied(let text): notice = text
         case .latency(let latency): self.latency = latency
+        }
+    }
+}
+
+// MARK: - Reconnect
+
+/// Channel and mute state to carry over to a new connection.
+struct RestoreState {
+    var channelID: ChannelID
+    var selfMuted: Bool
+    var selfDeafened: Bool
+}
+
+extension ConnectionModel {
+    /// What a new connection should restore: our state when this one was last connected, or
+    /// what this one was asked to restore if it never got there.
+    var restoreState: RestoreState? {
+        guard wasConnected, let own = ownUser else { return restore }
+        return RestoreState(channelID: own.channelID, selfMuted: own.isSelfMuted, selfDeafened: own.isSelfDeafened)
+    }
+
+    private func applyRestoreIfReady() {
+        guard state == .connected, let restore, let own = ownUser else { return }
+        self.restore = nil
+        let session = session
+        // The channel may be gone (temporary channels are removed when empty).
+        if restore.channelID != own.channelID, model.channels[restore.channelID] != nil {
+            Task { await session.joinChannel(restore.channelID) }
+        }
+        if restore.selfMuted != own.isSelfMuted || restore.selfDeafened != own.isSelfDeafened {
+            Task { await session.setSelfMute(restore.selfMuted, deafen: restore.selfDeafened) }
         }
     }
 }
@@ -179,6 +226,7 @@ extension ConnectionModel {
         talkingTask = nil
         audio.capture.isTransmitting = false
         audio.capture.setPacketHandler(nil)
+        microphoneTest?.cancel()
         audio.mixer.isDeafened = false
         audio.stop()
         talking = []
@@ -189,7 +237,9 @@ extension ConnectionModel {
         guard audioAttached, let audio else { return }
         let own = ownUser
         let deafened = own.map { $0.isDeafened || $0.isSelfDeafened } ?? false
+        // Not while recording a microphone test: that's just for us.
         let mayTalk = state == .connected && audio.hasMicrophone && !deafened && !(own?.isSilenced ?? true)
+            && microphoneTest?.isRecording != true
         let wantsToTalk = transmitMode == .continuous || isPushToTalkPressed
         audio.capture.isTransmitting = mayTalk && wantsToTalk
         audio.mixer.isDeafened = deafened
@@ -199,9 +249,13 @@ extension ConnectionModel {
     private func refreshTalking() {
         guard audioAttached, let audio else { return }
         var now = audio.mixer.talkingSessions()
+        now = now.filter { !MicrophoneTest.isPlaybackSession($0) }
         if audio.capture.isTransmitting, let own = model.ownSession { now.insert(own) }
         if now != talking { talking = now }
     }
+
+    /// Microphone level in dBFS (−100 … 0), as sent.
+    var microphoneLevel: Float { audio?.capture.level ?? -100 }
 
     /// Opus bitrate that fits the server's bandwidth limit (which includes packet overhead).
     static func bitrate(forMaxBandwidth maxBandwidth: UInt32?) -> Int32 {

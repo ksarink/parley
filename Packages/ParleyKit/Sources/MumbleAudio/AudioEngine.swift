@@ -34,6 +34,15 @@ public final class AudioEngine {
             restart()
         }
     }
+    /// UID of the microphone to use (`AudioInputDevice.id`); `nil` follows the system default.
+    /// A device that isn't connected also means the default. Changing it restarts a running
+    /// engine.
+    public var inputDeviceUID: String? {
+        didSet {
+            guard inputDeviceUID != oldValue, isRunning else { return }
+            restart()
+        }
+    }
     private var microphoneAllowed = false
 
     private var engine = AVAudioEngine()
@@ -81,7 +90,7 @@ public final class AudioEngine {
                 hasMicrophone = try configureInput()
             } catch {
                 // Voice processing can fail on some devices; fall back to plain input once.
-                Self.log.error("Input setup failed: \(error.localizedDescription); retrying without voice processing")
+                Self.log.error("Input setup failed: \(error.localizedDescription, privacy: .public); retrying without voice processing")
                 engine = AVAudioEngine()
                 hasMicrophone = (try? configureInput(voiceProcessing: false)) ?? false
             }
@@ -96,9 +105,16 @@ public final class AudioEngine {
             try engine.start()
         } catch {
             stopGraph()
+            Self.log.error("Audio engine failed to start: \(error.localizedDescription, privacy: .public)")
             throw .startFailed(error.localizedDescription)
         }
         isRunning = true
+        Self.log.notice("""
+            Audio started: microphone \(self.hasMicrophone ? "on" : "off", privacy: .public) \
+            (permission \(withInput ? "granted" : "denied", privacy: .public)), \
+            echo cancellation \(self.usesVoiceProcessing ? "on" : "off", privacy: .public), \
+            output \(self.engine.outputNode.outputFormat(forBus: 0).sampleRate, privacy: .public) Hz
+            """)
     }
 
     /// Connects the microphone to the capture pipeline. Returns `false` if there is no usable
@@ -107,12 +123,17 @@ public final class AudioEngine {
         let input = engine.inputNode
         let voiceProcessing = voiceProcessing ?? usesVoiceProcessing
         capture.usesAutomaticGain = !voiceProcessing
+        selectInputDevice(of: input)
         if voiceProcessing {
             try input.setVoiceProcessingEnabled(true)
             // Don't turn down other apps' audio while we're active.
             input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
         let format = input.outputFormat(forBus: 0)
+        Self.log.notice("""
+            Microphone format: \(format.sampleRate, privacy: .public) Hz, \(format.channelCount) channel(s), \
+            voice processing \(voiceProcessing ? "on" : "off", privacy: .public)
+            """)
         guard format.sampleRate > 0, format.channelCount > 0 else { return false }
 
         let sink = Self.makeSinkNode(ring: capture.ring)
@@ -122,10 +143,32 @@ public final class AudioEngine {
         return true
     }
 
+    /// Points the input node at the chosen microphone. Must happen before its format is read.
+    private func selectInputDevice(of input: AVAudioInputNode) {
+        guard let uid = inputDeviceUID else { return }
+        guard var deviceID = AudioDevices.deviceID(forUID: uid), let unit = input.audioUnit else {
+            Self.log.notice("Chosen microphone \(uid, privacy: .public) not connected; using the system default")
+            return
+        }
+        let status = AudioUnitSetProperty(
+            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+            &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if status != noErr {
+            Self.log.error("Could not select microphone \(uid, privacy: .public): OSStatus \(status)")
+        }
+    }
+
     private func stopGraph() {
+        if isRunning { Self.log.notice("Audio stopped") }
         capture.stop()
         if engine.isRunning { engine.stop() }
         isRunning = false
+    }
+
+    /// Rebuilds a running engine, e.g. when the chosen microphone was just plugged in.
+    public func reselectInput() {
+        if isRunning { restart() }
     }
 
     /// The engine stops itself when devices or formats change; rebuild it.
@@ -134,7 +177,7 @@ public final class AudioEngine {
         do {
             try startGraph(withInput: microphoneAllowed)
         } catch {
-            Self.log.error("Audio restart failed: \(String(describing: error))")
+            Self.log.error("Audio restart failed: \(String(describing: error), privacy: .public)")
         }
     }
 

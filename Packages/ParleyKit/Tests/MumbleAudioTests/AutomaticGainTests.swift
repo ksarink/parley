@@ -32,8 +32,8 @@ struct AutomaticGainTests {
             output = sine(level: -40, frame: index)
             agc.process(&output, seconds: Self.seconds)
         }
-        #expect(agc.gain > 18 && agc.gain <= AutomaticGain.maxGain, "\(agc.gain)")
-        #expect(rms(output) > -24, "\(rms(output))")
+        #expect(agc.gain > 22 && agc.gain <= AutomaticGain.maxGain, "\(agc.gain)")
+        #expect(rms(output) > -19, "\(rms(output))")
     }
 
     @Test func loudSpeechIsNeverClipped() {
@@ -60,9 +60,32 @@ struct AutomaticGainTests {
     @Test func normalSpeechIsLeftAlone() {
         var agc = AutomaticGain()
         for index in 0..<250 {
-            var frame = sine(level: -18, frame: index)
+            var frame = sine(level: -14, frame: index)
             agc.process(&frame, seconds: Self.seconds)
         }
         #expect(agc.gain == 0)
+    }
+}
+
+struct MicrophoneVolumeTests {
+    @Test func boostsQuietSamples() {
+        var samples: [Float] = [0.1, -0.1, 0]
+        CapturePipeline.applyVolume(6, to: &samples)
+        #expect(abs(samples[0] - 0.1995) < 0.001 && abs(samples[1] + 0.1995) < 0.001 && samples[2] == 0)
+    }
+
+    @Test func loudPeaksBendInsteadOfClipping() {
+        var samples: [Float] = [0.9, -0.9, 0.5]
+        CapturePipeline.applyVolume(6, to: &samples)
+        #expect(samples[0] > 0.8 && samples[0] <= 1)
+        #expect(samples[1] == -samples[0])
+        // Still increasing: a louder input never comes out quieter.
+        #expect(samples[2] < samples[0])
+    }
+
+    @Test func zeroLeavesSamplesAlone() {
+        var samples: [Float] = [0.95, -0.3]
+        CapturePipeline.applyVolume(0, to: &samples)
+        #expect(samples == [0.95, -0.3])
     }
 }

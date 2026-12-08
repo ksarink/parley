@@ -8,11 +8,11 @@ import Foundation
 /// whenever a frame would clip.
 struct AutomaticGain {
     /// Speech RMS level to aim for, in dBFS.
-    static let targetLevel: Float = -20
+    static let targetLevel: Float = -16
     /// Most boost ever applied.
-    static let maxGain: Float = 24
+    static let maxGain: Float = 30
     /// How fast the gain may rise, per second of speech.
-    private static let riseRate: Float = 6
+    private static let riseRate: Float = 10
     /// Frames this far above the noise floor count as speech.
     private static let speechMargin: Float = 9
     private static let peakLimit: Float = 0.9
