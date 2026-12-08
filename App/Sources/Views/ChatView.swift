@@ -19,14 +19,17 @@ struct ChatView: View {
                                 .textSelection(.enabled)
                                 .padding(.bottom, 6)
                         }
-                        ForEach(connection.messages) { message in
-                            MessageRow(message: message).id(message.id)
+                        ForEach(connection.chat) { item in
+                            switch item {
+                            case .message(let message): MessageRow(message: message).id(item.id)
+                            case .event(let event): EventRow(event: event).id(item.id)
+                            }
                         }
                     }
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: connection.messages.last?.id) { _, id in
+                .onChange(of: connection.chat.last?.id) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
                 }
             }
@@ -89,5 +92,19 @@ private struct MessageRow: View {
             Text(HTMLText.plainText(message.html))
                 .textSelection(.enabled)
         }
+    }
+}
+
+/// Someone connected, left, joined our channel…: small and quiet.
+private struct EventRow: View {
+    let event: ChatEvent
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(event.text)
+            Text(event.date, style: .time).foregroundStyle(.tertiary)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }

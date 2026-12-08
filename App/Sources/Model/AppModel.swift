@@ -72,6 +72,7 @@ final class AppModel {
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
+    @ObservationIgnored private let chatNotifier = ChatNotifier()
     let localUsers = LocalUserSettings()
     /// Record-then-play check of your own voice; `nil` without audio.
     let microphoneTest: MicrophoneTest?
@@ -215,6 +216,10 @@ final class AppModel {
             guard let self, let connection else { return }
             self.connectionChanged(connection, to: state)
         }
+        connection.onIncomingMessage = { [weak self, weak connection] message in
+            let channelName = message.channelIDs.first.flatMap { connection?.model.channels[$0]?.name }
+            self?.chatNotifier.received(message, channelName: channelName)
+        }
         self.connection = connection
         connection.start()
     }
@@ -225,6 +230,7 @@ final class AppModel {
         case .connected:
             if reconnect != nil { Self.log.notice("Reconnected") }
             reconnect = nil
+            chatNotifier.requestPermissionIfNeeded()
             if let configuration = lastConfiguration {
                 servers.recordConnection(to: SavedServer(
                     host: configuration.address.host, port: configuration.address.port, username: configuration.username

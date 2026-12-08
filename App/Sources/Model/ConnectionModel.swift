@@ -11,7 +11,8 @@ final class ConnectionModel {
     private(set) var state: SessionState = .idle
     private(set) var model = ServerModel()
     private(set) var serverInfo = ServerInfo()
-    private(set) var messages: [ChatMessage] = []
+    /// Chat messages and events, oldest first.
+    private(set) var chat: [ChatItem] = []
     private(set) var latency: Duration?
     /// How voice travels: UDP when it works, otherwise the TCP tunnel.
     private(set) var voiceRoute: VoiceRoute = .tcp
@@ -46,6 +47,8 @@ final class ConnectionModel {
     @ObservationIgnored var restore: RestoreState?
     /// Told about every state change (the app uses it to reconnect).
     @ObservationIgnored var onStateChange: ((SessionState) -> Void)?
+    /// Told about every chat message from someone else.
+    @ObservationIgnored var onIncomingMessage: ((ChatMessage) -> Void)?
     /// Whether this connection ever got fully connected.
     @ObservationIgnored private(set) var wasConnected = false
 
@@ -164,10 +167,10 @@ final class ConnectionModel {
             .replacingOccurrences(of: "\n", with: "<br>")
         Task { await session.sendTextMessage(escaped, toChannel: channelID) }
         if let own = ownUser {
-            messages.append(ChatMessage(
+            chat.append(.message(ChatMessage(
                 date: Date(), sender: own.id, senderName: own.name,
                 channelIDs: [channelID], isPrivate: false, html: escaped
-            ))
+            )))
         }
     }
 
@@ -181,6 +184,10 @@ final class ConnectionModel {
             applyRestoreIfReady()
             onStateChange?(state)
         case .model(let model):
+            if state == .connected {
+                let now = Date()
+                chat += ChatEvents.describe(from: self.model, to: model).map { .event(ChatEvent(date: now, text: $0)) }
+            }
             self.model = model
             updateLocalGains()
             updateAudio()
@@ -188,7 +195,9 @@ final class ConnectionModel {
         case .serverInfo(let info):
             serverInfo = info
             audio?.capture.setBitrate(Self.bitrate(forMaxBandwidth: info.maxBandwidth))
-        case .textMessage(let message): messages.append(message)
+        case .textMessage(let message):
+            chat.append(.message(message))
+            onIncomingMessage?(message)
         case .permissionDenied(let text): notice = text
         case .latency(let latency): self.latency = latency
         case .voiceRoute(let route): voiceRoute = route
