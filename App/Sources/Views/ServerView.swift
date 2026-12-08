@@ -43,7 +43,7 @@ struct ServerView: View {
                     .background(.regularMaterial, in: .rect(cornerRadius: 12))
             }
         }
-        .alert("Not Allowed", isPresented: noticeBinding) {
+        .alert("Not Possible", isPresented: noticeBinding) {
             Button("OK") { connection.notice = nil }
         } message: {
             Text(connection.notice ?? "")

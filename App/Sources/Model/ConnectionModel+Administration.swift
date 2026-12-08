@@ -54,12 +54,28 @@ extension ConnectionModel {
 
     // MARK: Sending messages
 
-    /// Sends plain text to the shown conversation: the channel, or the private partner.
-    func sendMessage(_ text: String) {
+    /// Sends a message written in Markdown, with images, to the shown conversation: the
+    /// channel, or the private partner. Images are compressed off the main thread first.
+    func sendMessage(_ text: String, images: [Data] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let own = ownUser else { return }
-        // Plain text: escaped so it isn't interpreted as HTML; URLs become links.
-        let html = RichText.html(fromPlainText: trimmed)
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        let textHTML = trimmed.isEmpty ? "" : MarkdownMessage.html(from: trimmed)
+        guard !images.isEmpty else { return send(html: textHTML) }
+        let limit = serverInfo.imageMessageLength
+        Task { [weak self] in
+            do {
+                let imageHTML = try await Task.detached(priority: .userInitiated) {
+                    try ChatImage.html(for: images, textBytes: textHTML.utf8.count, limit: limit)
+                }.value
+                self?.send(html: textHTML.isEmpty ? imageHTML : textHTML + "<br>" + imageHTML)
+            } catch {
+                self?.notice = "\(error)"
+            }
+        }
+    }
+
+    private func send(html: String) {
+        guard let own = ownUser else { return }
         let session = session
         switch selectedConversation {
         case .channel:
@@ -78,11 +94,11 @@ extension ConnectionModel {
         }
     }
 
-    /// Sends plain text to a channel and all its subchannels.
+    /// Sends a message (Markdown) to a channel and all its subchannels.
     func sendTreeMessage(_ text: String, to channelID: ChannelID) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let own = ownUser else { return }
-        let html = RichText.html(fromPlainText: trimmed)
+        let html = MarkdownMessage.html(from: trimmed)
         let session = session
         Task { await session.sendTextMessage(html, toTree: channelID) }
         appendOwn(ChatMessage(

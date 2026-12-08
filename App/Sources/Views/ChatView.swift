@@ -5,8 +5,6 @@ import SwiftUI
 /// Welcome text plus the chat of the current session.
 struct ChatView: View {
     let connection: ConnectionModel
-    @State private var draft = ""
-    @FocusState private var inputFocused: Bool
 
     /// The lines of the shown conversation.
     private var items: [ChatItem] {
@@ -49,28 +47,11 @@ struct ChatView: View {
                 }
                 .onChange(of: connection.selectedConversation) {
                     if let id = items.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-                    inputFocused = true
                 }
             }
 
             Divider()
-            HStack {
-                TextField(placeholder, text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...5)
-                    .focused($inputFocused)
-                    .onSubmit(send)
-                Button("Emoji", systemImage: "face.smiling", action: showEmojiPicker)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Emoji & Symbols")
-                Button("Send", systemImage: "paperplane.fill", action: send)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(10)
-            .disabled(partnerIsGone)
+            ChatComposer(connection: connection, placeholder: placeholder, isDisabled: partnerIsGone)
         }
         .disabled(connection.state != .connected)
     }
@@ -83,21 +64,6 @@ struct ChatView: View {
         guard let channelID = connection.ownUser?.channelID,
               let channel = connection.model.channels[channelID] else { return "Message" }
         return "Message #\(channel.name.isEmpty ? "Root" : channel.name)"
-    }
-
-    /// Opens the system emoji picker. It types into the focused field, so focus the message
-    /// field first and open the picker once the focus has moved.
-    private func showEmojiPicker() {
-        inputFocused = true
-        DispatchQueue.main.async {
-            NSApp.orderFrontCharacterPalette(nil)
-        }
-    }
-
-    private func send() {
-        connection.sendMessage(draft)
-        draft = ""
-        inputFocused = true
     }
 }
 
