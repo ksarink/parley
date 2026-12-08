@@ -34,6 +34,9 @@ Reference sources (local):
 - ACL / group editing, ban list editing, registration management beyond self-register
   (kick/ban and simple channel passwords are in M4.5)
 - Plugins, positional audio, overlay
+- Reordering channels by drag and drop (moving *into* a channel works). Work in progress on
+  branch `wip/channel-reorder`: SwiftUI's List re-installs a row's drop target on every
+  redraw, so drops get lost; probably needs an AppKit outline view or List's own `onMove`
 - Whisper/shout targets (VoiceTarget) — v1.1 candidate
 - Channel listeners — v1.1 candidate
 - CELT / Speex codecs (Opus only; very old servers unsupported)
