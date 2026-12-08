@@ -41,20 +41,16 @@ private struct ShortcutsTab: View {
 
     var body: some View {
         Form {
-            LabeledContent("Push to Talk") {
-                Text(PushToTalkMonitor.keyName)
-            }
             Section {
-                LabeledContent("While Parley is in the background") {
-                    if isTrusted {
+                LabeledContent("Push to Talk") {
+                    Text(PushToTalkMonitor.keyName)
+                }
+                if isTrusted {
+                    LabeledContent("In other apps") {
                         Label("Works", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Button("Allow…") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
                     }
+                } else {
+                    PushToTalkAccessWarning()
                 }
             } footer: {
                 Text("""

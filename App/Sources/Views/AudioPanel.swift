@@ -47,6 +47,9 @@ private struct AudioPanel: View {
                 // Never squeezed: the panel grows to fit the three modes.
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { transmitWidth = $0 }
+                if appModel.transmitMode == .pushToTalk {
+                    PushToTalkAccessWarning()
+                }
             }
             Divider()
             MicrophoneSection(showsTransmit: false)
@@ -84,6 +87,9 @@ struct MicrophoneSection: View {
             if showsTransmit {
                 Picker("Transmit", selection: $appModel.transmitMode) {
                     ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+                }
+                if appModel.transmitMode == .pushToTalk {
+                    PushToTalkAccessWarning()
                 }
             }
 

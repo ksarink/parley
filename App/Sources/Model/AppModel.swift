@@ -15,6 +15,7 @@ final class AppModel {
         didSet {
             transmitMode.save()
             connection?.transmitMode = transmitMode
+            if transmitMode == .pushToTalk { pushToTalk?.askForBackgroundAccessOnce() }
         }
     }
 
@@ -132,6 +133,13 @@ final class AppModel {
         }
         pushToTalk = PushToTalkMonitor { [weak self] pressed in
             self?.connection?.isPushToTalkPressed = pressed
+        }
+        if transmitMode == .pushToTalk {
+            // After the window is up, so the dialog doesn't come before Parley itself.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.pushToTalk?.askForBackgroundAccessOnce()
+            }
         }
     }
 

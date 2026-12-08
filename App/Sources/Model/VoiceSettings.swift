@@ -70,8 +70,10 @@ enum EchoCancellationMode: String, CaseIterable, Identifiable {
 /// Watches the push-to-talk key (Right Option).
 ///
 /// The local monitor works while Parley is the active app. The global monitor additionally
-/// works in the background, but macOS only delivers those events once the user has allowed
-/// Parley under Privacy & Security → Accessibility; without that it stays silent.
+/// works in the background, but only with Parley allowed under Privacy & Security ›
+/// Accessibility. It's only installed then: on macOS 27, an app that installs a global monitor
+/// without that permission gets no mouse or keyboard input at all (no prompt either).
+/// Checked again whenever Parley becomes active, e.g. after allowing it in System Settings.
 @MainActor
 final class PushToTalkMonitor {
     /// `kVK_RightOption`.
@@ -80,6 +82,8 @@ final class PushToTalkMonitor {
     private static let rightOptionMask: UInt = 0x40
 
     private var monitors: [Any] = []
+    private var globalMonitor: Any?
+    private var activationObserver: NSObjectProtocol?
     private var isPressed = false
     private let onChange: @MainActor (Bool) -> Void
 
@@ -89,15 +93,77 @@ final class PushToTalkMonitor {
             MainActor.assumeIsolated { self?.handle(event) }
             return event
         }
-        let global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+        monitors = [local].compactMap { $0 }
+        installGlobalMonitorIfAllowed()
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installGlobalMonitorIfAllowed() }
         }
-        monitors = [local, global].compactMap { $0 }
     }
+
+    /// Whether push-to-talk also works while another app is in front.
+    var worksInBackground: Bool { globalMonitor != nil }
 
     func invalidate() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        globalMonitor = nil
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        activationObserver = nil
+    }
+
+    private static let askedKey = "AskedForAccessibility"
+
+    /// Explains once ever why push to talk in other apps needs Accessibility, then (on
+    /// Continue) shows macOS's own dialog, which also adds Parley to the list in System Settings.
+    /// Later the Shortcuts settings show the state and the way to allow it.
+    func askForBackgroundAccessOnce(defaults: UserDefaults = .standard) {
+        guard !AXIsProcessTrusted(), !defaults.bool(forKey: Self.askedKey) else { return }
+        defaults.set(true, forKey: Self.askedKey)
+
+        let alert = NSAlert()
+        alert.messageText = "Push to Talk While Using Other Apps"
+        alert.informativeText = """
+            Hold \(Self.keyName) to talk, also while you're in another app such as a game or \
+            your browser. To notice that key in the background, macOS requires Parley to be \
+            allowed under Accessibility.
+
+            macOS only offers this as one broad permission. Parley uses it for nothing but the \
+            \(Self.keyName) key: it doesn't read what you type and doesn't control other apps.
+
+            Without it, push to talk works while Parley is in front. You can change this any \
+            time in System Settings › Privacy & Security › Accessibility.
+            """
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Not Now")
+
+        let respond = { (response: NSApplication.ModalResponse) in
+            if response == .alertFirstButtonReturn { Self.requestAccessibility() }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window) { response in
+                MainActor.assumeIsolated { respond(response) }
+            }
+        } else {
+            respond(alert.runModal())
+        }
+    }
+
+    /// macOS's own dialog: explains Accessibility, offers to open System Settings, and adds
+    /// Parley to the list there.
+    static func requestAccessibility() {
+        // The value of kAXTrustedCheckOptionPrompt (a global var, which Swift 6 won't read).
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    private func installGlobalMonitorIfAllowed() {
+        guard globalMonitor == nil, AXIsProcessTrusted() else { return }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+        }
     }
 
     private func handle(_ event: NSEvent) {
