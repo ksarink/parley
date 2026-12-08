@@ -30,6 +30,9 @@ final class ConnectionModel {
     var isPushToTalkPressed = false { didSet { updateAudio() } }
 
     let address: ServerAddress
+    /// Per-user volume and mute that only affect what we hear.
+    let localUsers: LocalUserSettings
+    @ObservationIgnored private let localGains = LocalGains()
     @ObservationIgnored private let session: Session
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private let audio: AudioEngine?
@@ -47,19 +50,26 @@ final class ConnectionModel {
     @ObservationIgnored private(set) var wasConnected = false
 
     /// `audio` and `microphoneTest` are shared by all connections, but only one at a time uses them.
-    init(configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?, transmitMode: TransmitMode) {
+    init(
+        configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?,
+        transmitMode: TransmitMode, localUsers: LocalUserSettings
+    ) {
         address = configuration.address
+        self.localUsers = localUsers
         self.audio = audio
         self.transmitMode = transmitMode
         self.microphoneTest = microphoneTest
         var configuration = configuration
         if let mixer = audio?.mixer {
+            let localGains = localGains
             // Called from the session actor (TCP) and the UDP queue; the mixer is thread-safe.
             configuration.voiceHandler = { packet in
                 guard let sender = packet.senderSession else { return }
+                let gain = localGains.gain(for: sender)
+                guard gain > 0 else { return } // muted locally: not heard, not shown as talking
                 mixer.receive(
                     session: sender, frameNumber: packet.frameNumber, opus: packet.opusData,
-                    isTerminator: packet.isTerminator, volume: packet.volumeAdjustment
+                    isTerminator: packet.isTerminator, volume: packet.volumeAdjustment * gain
                 )
             }
         }
@@ -107,6 +117,29 @@ final class ConnectionModel {
         Task { await session.setSelfMute(deafen || own.isSelfMuted, deafen: deafen) }
     }
 
+    // MARK: Other users
+
+    func setLocalVolume(_ volume: Double, for user: User) {
+        localUsers.setVolume(volume, for: user)
+        updateLocalGains()
+    }
+
+    func setLocallyMuted(_ muted: Bool, for user: User) {
+        localUsers.setMuted(muted, for: user)
+        updateLocalGains()
+    }
+
+    /// Fetches the user's comment if the server only sent its hash.
+    func fetchComment(of user: User) {
+        guard user.hasUnfetchedComment else { return }
+        let session = session
+        Task { await session.requestComments(of: [user.id]) }
+    }
+
+    private func updateLocalGains() {
+        localGains.update(localUsers.gains(for: model.users.values))
+    }
+
     func sendMessage(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let channelID = ownUser?.channelID else { return }
@@ -137,6 +170,7 @@ final class ConnectionModel {
             onStateChange?(state)
         case .model(let model):
             self.model = model
+            updateLocalGains()
             updateAudio()
             applyRestoreIfReady()
         case .serverInfo(let info):

@@ -1,0 +1,81 @@
+import Foundation
+import MumbleCore
+import Observation
+import Synchronization
+
+/// Per-user volume and mute that only change what you hear, like desktop Mumble's "Local Volume
+/// Adjustment" and "Local Mute". Nobody else is told about them.
+///
+/// Remembered by certificate hash, so they survive reconnects and name changes. Users without
+/// a certificate (very rare) are remembered by name.
+@MainActor @Observable
+final class LocalUserSettings {
+    struct Entry: Codable, Equatable {
+        /// Gain in decibels, within `LocalUserSettings.volumeRange`.
+        var volume: Double = 0
+        var isMuted = false
+    }
+
+    static let volumeRange: ClosedRange<Double> = -30...30
+
+    private(set) var entries: [String: Entry]
+    @ObservationIgnored private let defaults: UserDefaults
+    private static let defaultsKey = "LocalUserSettings"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        entries = defaults.data(forKey: Self.defaultsKey)
+            .flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+    }
+
+    static func key(for user: User) -> String {
+        user.certificateHash.isEmpty ? "name:\(user.name)" : user.certificateHash
+    }
+
+    func entry(for user: User) -> Entry {
+        entries[Self.key(for: user)] ?? Entry()
+    }
+
+    func setVolume(_ volume: Double, for user: User) {
+        var entry = entry(for: user)
+        entry.volume = min(Self.volumeRange.upperBound, max(Self.volumeRange.lowerBound, volume))
+        store(entry, for: user)
+    }
+
+    func setMuted(_ muted: Bool, for user: User) {
+        var entry = entry(for: user)
+        entry.isMuted = muted
+        store(entry, for: user)
+    }
+
+    /// Linear playback gain per session; sessions that are left out play at 1, 0 means muted.
+    func gains(for users: some Sequence<User>) -> [SessionID: Float] {
+        var gains: [SessionID: Float] = [:]
+        for user in users {
+            guard let entry = entries[Self.key(for: user)] else { continue }
+            gains[user.id] = entry.isMuted ? 0 : Float(pow(10, entry.volume / 20))
+        }
+        return gains
+    }
+
+    private func store(_ entry: Entry, for user: User) {
+        entries[Self.key(for: user)] = entry == Entry() ? nil : entry
+        if let data = try? JSONEncoder().encode(entries) {
+            defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
+
+/// Snapshot of `LocalUserSettings.gains` for the network threads that hand voice to the mixer.
+final class LocalGains: Sendable {
+    private let gains = Mutex<[SessionID: Float]>([:])
+
+    func update(_ newGains: [SessionID: Float]) {
+        gains.withLock { $0 = newGains }
+    }
+
+    /// 1 when nothing is set, 0 when muted.
+    func gain(for session: SessionID) -> Float {
+        gains.withLock { $0[session] ?? 1 }
+    }
+}

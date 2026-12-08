@@ -20,6 +20,14 @@ extension Session {
         send(.userState, message)
     }
 
+    /// Asks the server for the full comments of these users; they arrive as `UserState` updates.
+    public func requestComments(of sessions: [SessionID]) {
+        guard !sessions.isEmpty else { return }
+        var message = MumbleProto_RequestBlob()
+        message.sessionComment = sessions
+        send(.requestBlob, message)
+    }
+
     public func sendTextMessage(_ text: String, toChannel channelID: ChannelID) {
         var message = MumbleProto_TextMessage()
         message.channelID = [channelID]

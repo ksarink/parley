@@ -27,7 +27,7 @@ private struct ChannelNode: View {
         if let channel = model.channels[id] {
             DisclosureGroup(isExpanded: expanded) {
                 ForEach(model.users(in: id)) { user in
-                    UserRow(user: user, isSelf: user.id == model.ownSession, isTalking: connection.talking.contains(user.id))
+                    UserRow(user: user, connection: connection)
                 }
                 ForEach(model.subchannels(of: id)) { child in
                     ChannelNode(id: child.id, connection: connection, collapsed: $collapsed)
@@ -71,8 +71,14 @@ private struct ChannelRow: View {
 
 private struct UserRow: View {
     let user: User
-    let isSelf: Bool
-    let isTalking: Bool
+    let connection: ConnectionModel
+    @State private var showsVolume = false
+    @State private var showsComment = false
+
+    private var isSelf: Bool { user.id == connection.model.ownSession }
+    private var isTalking: Bool { connection.talking.contains(user.id) }
+    private var local: LocalUserSettings.Entry { connection.localUsers.entry(for: user) }
+    private var hasComment: Bool { !user.comment.isEmpty || user.commentHash != nil }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -86,6 +92,27 @@ private struct UserRow: View {
             statusIcons
         }
         .help(HTMLText.plainText(user.comment))
+        .contentShape(.rect)
+        .contextMenu { menu }
+        .popover(isPresented: $showsVolume, arrowEdge: .trailing) {
+            LocalVolumeView(user: user, connection: connection)
+        }
+        .popover(isPresented: $showsComment, arrowEdge: .trailing) {
+            CommentView(user: user)
+                .onAppear { connection.fetchComment(of: user) }
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if !isSelf {
+            Button("Volume…") { showsVolume = true }
+            Toggle("Mute for Me", isOn: Binding {
+                local.isMuted
+            } set: { connection.setLocallyMuted($0, for: user) })
+            Divider()
+        }
+        Button("View Comment…") { showsComment = true }
+            .disabled(!hasComment)
     }
 
     @ViewBuilder private var statusIcons: some View {
@@ -99,6 +126,12 @@ private struct UserRow: View {
             if user.isSelfMuted { icon("mic.slash.fill", .secondary, "Muted") }
             if user.isDeafened { icon("speaker.slash.fill", .red, "Deafened by server") }
             if user.isSelfDeafened { icon("speaker.slash.fill", .secondary, "Deafened") }
+            if !isSelf, local.isMuted { icon("speaker.slash.circle.fill", .purple, "Muted for you") }
+            if !isSelf, !local.isMuted, local.volume != 0 {
+                icon(local.volume > 0 ? "speaker.wave.3.fill" : "speaker.wave.1.fill", .secondary,
+                     "Volume for you: \(LocalVolumeView.format(local.volume))")
+            }
+            if hasComment { icon("text.bubble", .secondary, "Has a comment") }
             if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
         .font(.caption)
@@ -106,5 +139,71 @@ private struct UserRow: View {
 
     private func icon(_ name: String, _ color: Color, _ help: String) -> some View {
         Image(systemName: name).foregroundStyle(color).help(help)
+    }
+}
+
+/// Slider for a user's volume as only we hear it.
+private struct LocalVolumeView: View {
+    let user: User
+    let connection: ConnectionModel
+
+    static func format(_ volume: Double) -> String {
+        volume == 0 ? "unchanged" : String(format: "%+.0f dB", volume)
+    }
+
+    var body: some View {
+        let volume = connection.localUsers.entry(for: user).volume
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Volume of \(user.name)").font(.headline)
+            Text("Only changes what you hear.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                Slider(
+                    value: Binding { volume } set: { connection.setLocalVolume($0.rounded(), for: user) },
+                    in: LocalUserSettings.volumeRange
+                )
+                .accessibilityLabel("Volume")
+                .accessibilityValue(Self.format(volume))
+                Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+            }
+            HStack {
+                Text(Self.format(volume)).monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Button("Reset") { connection.setLocalVolume(0, for: user) }
+                    .disabled(volume == 0)
+            }
+        }
+        .padding()
+        .frame(width: 280)
+    }
+}
+
+/// A user's comment as plain text.
+private struct CommentView: View {
+    let user: User
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Comment of \(user.name)").font(.headline)
+            if user.hasUnfetchedComment {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            } else {
+                // Short comments size the popover; long ones scroll.
+                ViewThatFits(in: .vertical) {
+                    text
+                    ScrollView { text }
+                }
+                .frame(maxHeight: 300)
+            }
+        }
+        .padding()
+        .frame(width: 320)
+    }
+
+    private var text: some View {
+        Text(HTMLText.plainText(user.comment))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

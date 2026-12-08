@@ -38,13 +38,20 @@ public struct User: Identifiable, Sendable, Equatable {
     public var isSelfDeafened = false
     public var isPrioritySpeaker = false
     public var isRecording = false
+    /// The comment, if the server sent it. Long comments arrive only as `commentHash`;
+    /// fetch them with `Session.requestComments`.
     public var comment: String = ""
+    /// Hash of the comment, set when the server didn't send the text itself.
+    public var commentHash: Data?
     public var certificateHash: String = ""
 
     public init(id: SessionID, name: String) {
         self.id = id
         self.name = name
     }
+
+    /// The server has a comment we haven't fetched yet.
+    public var hasUnfetchedComment: Bool { comment.isEmpty && commentHash != nil }
 
     /// Effectively cannot be heard by others.
     public var isSilenced: Bool { isMuted || isSuppressed || isSelfMuted }
@@ -105,7 +112,16 @@ public struct ServerModel: Sendable, Equatable {
         user.applyMuteState(message)
         if message.hasPrioritySpeaker { user.isPrioritySpeaker = message.prioritySpeaker }
         if message.hasRecording { user.isRecording = message.recording }
-        if message.hasComment { user.comment = message.comment }
+        if message.hasCommentHash {
+            let hash = message.commentHash.isEmpty ? nil : message.commentHash
+            // A different hash means a different comment: drop the stale text.
+            if hash != user.commentHash, !message.hasComment { user.comment = "" }
+            user.commentHash = hash
+        }
+        if message.hasComment {
+            user.comment = message.comment
+            if message.comment.isEmpty { user.commentHash = nil }
+        }
         if message.hasHash { user.certificateHash = message.hash }
 
         users[id] = user

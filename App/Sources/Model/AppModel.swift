@@ -71,6 +71,7 @@ final class AppModel {
 
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
+    let localUsers = LocalUserSettings()
     /// Record-then-play check of your own voice; `nil` without audio.
     let microphoneTest: MicrophoneTest?
     /// Microphone level in dBFS (−100 … 0), as sent.
@@ -205,7 +206,8 @@ final class AppModel {
 
     private func startConnection(_ configuration: SessionConfiguration, restoring restore: RestoreState?) {
         let connection = ConnectionModel(
-            configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode
+            configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode,
+            localUsers: localUsers
         )
         connection.restore = restore
         connection.onStateChange = { [weak self, weak connection] state in

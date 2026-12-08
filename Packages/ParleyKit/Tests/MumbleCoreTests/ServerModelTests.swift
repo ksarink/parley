@@ -1,3 +1,4 @@
+import Foundation
 import MumbleProto
 import Testing
 @testable import MumbleCore
@@ -148,5 +149,35 @@ struct ServerModelTests {
         model.apply(MumbleProto_ChannelState())
         model.apply(MumbleProto_UserState())
         #expect(model == before)
+    }
+
+    @Test func longCommentsArriveAsHashAndAreFilledInLater() {
+        var model = syncedModel()
+        var hashOnly = user(10)
+        hashOnly.commentHash = Data([1, 2, 3])
+        model.apply(hashOnly)
+        #expect(model.users[10]?.hasUnfetchedComment == true)
+
+        // Reply to RequestBlob: the text, usually without the hash.
+        var text = user(10)
+        text.comment = "Hello <b>there</b>"
+        model.apply(text)
+        #expect(model.users[10]?.comment == "Hello <b>there</b>")
+        #expect(model.users[10]?.hasUnfetchedComment == false)
+
+        // Same hash again keeps the text; a new hash drops it until fetched.
+        model.apply(hashOnly)
+        #expect(model.users[10]?.comment == "Hello <b>there</b>")
+        var changed = user(10)
+        changed.commentHash = Data([9])
+        model.apply(changed)
+        #expect(model.users[10]?.hasUnfetchedComment == true)
+
+        // Comment removed.
+        var cleared = user(10)
+        cleared.comment = ""
+        model.apply(cleared)
+        #expect(model.users[10]?.commentHash == nil)
+        #expect(model.users[10]?.hasUnfetchedComment == false)
     }
 }
