@@ -46,7 +46,7 @@ targets:
         CFBundleDisplayName: Parley
         LSApplicationCategoryType: public.app-category.social-networking
         NSMicrophoneUsageDescription: Parley needs the microphone so you can talk to people on the server.
-        NSHumanReadableCopyright: ""
+        NSHumanReadableCopyright: "Copyright © The Parley Developers. BSD 3-Clause licence."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.parley

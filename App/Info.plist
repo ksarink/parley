@@ -23,7 +23,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
 	<key>NSHumanReadableCopyright</key>
-	<string></string>
+	<string>Copyright © The Parley Developers. BSD 3-Clause licence.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Parley needs the microphone so you can talk to people on the server.</string>
 </dict>

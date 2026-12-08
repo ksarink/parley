@@ -71,6 +71,8 @@ Add `--debug` to also see ping round-trip times (only while streaming).
 
 ## Licences
 
+Parley is licensed under the BSD 3-Clause licence, like Mumble itself. See `LICENSE`.
+
 Third-party components and their licences:
 
 | Component | Licence | Licence file |
