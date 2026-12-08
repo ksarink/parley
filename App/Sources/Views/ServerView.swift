@@ -106,7 +106,10 @@ private struct PushToTalkButton: View {
         Label("Push to Talk", systemImage: isTalking ? "mic.circle.fill" : "mic.circle")
             .labelStyle(.titleAndIcon)
             .foregroundStyle(isTalking ? .green : .primary)
-            .padding(.horizontal, 6)
+            // As tall as the toolbar buttons (36 pt), so a press anywhere on the item counts, not just
+            // on the text. Toolbars ignore `maxHeight: .infinity`.
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
