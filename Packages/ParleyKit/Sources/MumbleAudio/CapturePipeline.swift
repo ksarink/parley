@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import os
 import Synchronization
 
 /// One encoded packet of our own voice.
@@ -37,9 +38,16 @@ public final class CapturePipeline: @unchecked Sendable {
     private var frameCounter: UInt64 = 0
     private var wasTransmitting = false
     private var wasMonitoring = false
+    /// Packets handed to the packet handler in the current transmission (for the log).
+    private var packetsSent = 0
+    private var bytesSent = 0
+    private var peakLevel: Float = -100
+    private var firstFrame: UInt64 = 0
     private var automaticGain = AutomaticGain()
     private var packetHandler: (@Sendable (EncodedVoice) -> Void)?
     private var monitorHandler: (@Sendable (EncodedVoice) -> Void)?
+
+    private static let log = Logger(subsystem: "Parley", category: "Audio")
 
     /// Samples per packet: 20 ms, like desktop Mumble's default.
     static let packetSamples = 960
@@ -206,10 +214,30 @@ public final class CapturePipeline: @unchecked Sendable {
             wasMonitoring = monitor
         }
         let sends = (transmit || wasTransmitting) && packetHandler != nil
+        if transmit, !wasTransmitting {
+            Self.log.notice("Transmission started\(self.packetHandler == nil ? " without a packet handler" : "", privacy: .public)")
+        }
         let monitors = (monitor || wasMonitoring) && monitorHandler != nil
+        // A new transmission (or test recording) starts a new Opus stream.
+        if transmit || monitor, !wasTransmitting, !wasMonitoring { encoder.reset() }
         guard sends || monitors, let encoded = try? encoder.encode(chunk) else { return }
         let opus = Data(encoded)
-        if sends { packetHandler?(EncodedVoice(opus: opus, frameNumber: frameNumber, isTerminator: !transmit)) }
+        if sends {
+            packetHandler?(EncodedVoice(opus: opus, frameNumber: frameNumber, isTerminator: !transmit))
+            if packetsSent == 0 { firstFrame = frameNumber }
+            packetsSent += 1
+            bytesSent += opus.count
+            peakLevel = max(peakLevel, decibels)
+            if !transmit {
+                Self.log.notice("""
+                    Transmission ended: \(self.packetsSent) packets, frames \(self.firstFrame)…\(frameNumber), \
+                    avg \(self.bytesSent / self.packetsSent) bytes, peak \(Int(self.peakLevel)) dB
+                    """)
+                packetsSent = 0
+                bytesSent = 0
+                peakLevel = -100
+            }
+        }
         if monitors { monitorHandler?(EncodedVoice(opus: opus, frameNumber: frameNumber, isTerminator: !monitor)) }
     }
 

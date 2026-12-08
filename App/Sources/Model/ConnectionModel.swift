@@ -2,6 +2,8 @@ import Foundation
 import MumbleAudio
 import MumbleCore
 import Observation
+import os
+import Synchronization
 
 /// UI-facing mirror of one `Session`. Consumes its events on the main actor.
 @MainActor @Observable
@@ -190,10 +192,16 @@ extension ConnectionModel {
         audioAttached = true
         audio.capture.isTransmitting = false
         let voice = session.voice
+        let dropped = DropCounter()
         audio.capture.setPacketHandler { encoded in
-            _ = voice.send(AudioPacket(
+            let sent = voice.send(AudioPacket(
                 frameNumber: encoded.frameNumber, opusData: encoded.opus, isTerminator: encoded.isTerminator
             ))
+            if !sent { dropped.count.add(1, ordering: .relaxed) }
+            if encoded.isTerminator {
+                let count = dropped.count.exchange(0, ordering: .relaxed)
+                if count > 0 { audioLog.error("Voice transport dropped \(count) packets (not connected or not allowed)") }
+            }
         }
 
         Task { [weak self] in
@@ -245,7 +253,16 @@ extension ConnectionModel {
         let mayTalk = state == .connected && audio.hasMicrophone && !deafened && !(own?.isSilenced ?? true)
             && microphoneTest?.isRecording != true
         let wantsToTalk = transmitMode == .continuous || isPushToTalkPressed
-        audio.capture.isTransmitting = mayTalk && wantsToTalk
+        let transmitting = mayTalk && wantsToTalk
+        if transmitting != audio.capture.isTransmitting || (wantsToTalk && !mayTalk) {
+            let testing = microphoneTest?.isRecording == true
+            audioLog.notice("""
+                Transmit \(transmitting ? "on" : "off", privacy: .public): wants \(wantsToTalk), \
+                connected \(self.state == .connected), microphone \(audio.hasMicrophone), \
+                deafened \(deafened), silenced \(own?.isSilenced ?? true), testing \(testing)
+                """)
+        }
+        audio.capture.isTransmitting = transmitting
         audio.mixer.isDeafened = deafened
         refreshTalking()
     }
@@ -266,4 +283,11 @@ extension ConnectionModel {
         let overhead = 50 * 40 * 8
         return Int32(max(8_000, min(preferred, Int(maxBandwidth) - overhead)))
     }
+}
+
+private let audioLog = Logger(subsystem: "Parley", category: "Audio")
+
+/// Packets the voice transport refused during one transmission (for the log).
+private final class DropCounter: Sendable {
+    let count = Atomic<Int>(0)
 }

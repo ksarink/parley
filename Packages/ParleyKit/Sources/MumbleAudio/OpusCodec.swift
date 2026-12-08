@@ -39,6 +39,12 @@ public final class OpusEncoder {
         if result != OPUS_OK { throw OpusError(code: result) }
     }
 
+    /// Forgets all encoder state, so the next packet starts a new stream. Receivers start a
+    /// fresh decoder for every transmission; desktop Mumble resets its encoder the same way.
+    public func reset() {
+        parley_opus_encoder_reset(state)
+    }
+
     /// Encodes one packet. `pcm.count` must be a valid Opus frame size (480, 960, 1920, 2880 samples).
     public func encode(_ pcm: [Float], maxPacketSize: Int = 1275) throws(OpusError) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: maxPacketSize)
