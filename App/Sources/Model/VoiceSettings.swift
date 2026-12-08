@@ -69,11 +69,11 @@ enum EchoCancellationMode: String, CaseIterable, Identifiable {
 
 /// Watches the push-to-talk key (Right Option).
 ///
-/// The local monitor works while Parley is the active app. The global monitor additionally
-/// works in the background, but only with Parley allowed under Privacy & Security ›
-/// Accessibility. It's only installed then: on macOS 27, an app that installs a global monitor
-/// without that permission gets no mouse or keyboard input at all (no prompt either).
-/// Checked again whenever Parley becomes active, e.g. after allowing it in System Settings.
+/// The local monitor works while Parley is the active app. In the background a listen-only
+/// event tap (`ModifierKeyTap`) takes over, once Parley may listen to keys (`mayListenInBackground`);
+/// checked again whenever Parley becomes active, e.g. after allowing it in System Settings.
+/// Not `NSEvent.addGlobalMonitorForEvents`: on macOS 27 that cost Parley all its mouse and
+/// keyboard input, without the permission and with it.
 @MainActor
 final class PushToTalkMonitor {
     /// `kVK_RightOption`.
@@ -82,7 +82,8 @@ final class PushToTalkMonitor {
     private static let rightOptionMask: UInt = 0x40
 
     private var monitors: [Any] = []
-    private var globalMonitor: Any?
+    /// Push to talk in other apps (see `ModifierKeyTap`).
+    private var backgroundTap: ModifierKeyTap?
     private var activationObserver: NSObjectProtocol?
     private var isPressed = false
     private let onChange: @MainActor (Bool) -> Void
@@ -94,22 +95,22 @@ final class PushToTalkMonitor {
             return event
         }
         monitors = [local].compactMap { $0 }
-        installGlobalMonitorIfAllowed()
+        startBackgroundTapIfAllowed()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.installGlobalMonitorIfAllowed() }
+            MainActor.assumeIsolated { self?.startBackgroundTapIfAllowed() }
         }
     }
 
     /// Whether push-to-talk also works while another app is in front.
-    var worksInBackground: Bool { globalMonitor != nil }
+    var worksInBackground: Bool { backgroundTap != nil }
 
     func invalidate() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        globalMonitor = nil
+        backgroundTap?.stop()
+        backgroundTap = nil
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
     }
@@ -128,7 +129,7 @@ final class PushToTalkMonitor {
     /// Continue) shows macOS's own dialog, which also adds Parley to the list in System Settings.
     /// Later the Shortcuts settings show the state and the way to allow it.
     func askForBackgroundAccessOnce(defaults: UserDefaults = .standard) {
-        guard !AXIsProcessTrusted(), !defaults.bool(forKey: Self.askedKey) else { return }
+        guard !Self.mayListenInBackground, !defaults.bool(forKey: Self.askedKey) else { return }
         defaults.set(true, forKey: Self.askedKey)
 
         let alert = NSAlert()
@@ -167,18 +168,31 @@ final class PushToTalkMonitor {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    private func installGlobalMonitorIfAllowed() {
-        guard globalMonitor == nil, AXIsProcessTrusted() else { return }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+    /// Whether macOS lets Parley listen to keys in other apps: Accessibility (what Parley asks
+    /// for; "Device Control and Data Access" on macOS 27) or the narrower Input Monitoring.
+    static var mayListenInBackground: Bool {
+        AXIsProcessTrusted() || CGPreflightListenEventAccess()
+    }
+
+    private func startBackgroundTapIfAllowed() {
+        guard backgroundTap == nil, Self.mayListenInBackground else { return }
+        let tap = ModifierKeyTap { [weak self] keyCode, flags in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.handle(keyCode: keyCode, flags: flags) }
+            }
         }
+        if tap.start() { backgroundTap = tap }
     }
 
     private func handle(_ event: NSEvent) {
-        guard event.keyCode == Self.keyCode else { return }
+        handle(keyCode: event.keyCode, flags: UInt64(event.modifierFlags.rawValue))
+    }
+
+    private func handle(keyCode: UInt16, flags: UInt64) {
+        guard keyCode == Self.keyCode else { return }
         // Device-dependent bit for the right Option key (NX_DEVICERALTKEYMASK), so the left key
         // doesn't keep push-to-talk pressed.
-        let pressed = event.modifierFlags.rawValue & Self.rightOptionMask != 0
+        let pressed = flags & UInt64(Self.rightOptionMask) != 0
         guard pressed != isPressed else { return }
         isPressed = pressed
         onChange(pressed)

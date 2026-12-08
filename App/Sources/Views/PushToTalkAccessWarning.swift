@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown while push to talk can't work in other apps: Parley isn't allowed under
 /// Accessibility. The button brings up macOS's dialog again. Disappears once allowed.
 struct PushToTalkAccessWarning: View {
-    @State private var isTrusted = AXIsProcessTrusted()
+    @State private var isTrusted = PushToTalkMonitor.mayListenInBackground
 
     var body: some View {
         Group {
@@ -29,13 +29,13 @@ struct PushToTalkAccessWarning: View {
                 .task {
                     while !Task.isCancelled, !isTrusted {
                         try? await Task.sleep(for: .seconds(2))
-                        isTrusted = AXIsProcessTrusted()
+                        isTrusted = PushToTalkMonitor.mayListenInBackground
                     }
                 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            isTrusted = AXIsProcessTrusted()
+            isTrusted = PushToTalkMonitor.mayListenInBackground
         }
     }
 }

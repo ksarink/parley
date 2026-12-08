@@ -37,7 +37,7 @@ private struct AudioSettingsTab: View {
 // MARK: - Shortcuts
 
 private struct ShortcutsTab: View {
-    @State private var isTrusted = AXIsProcessTrusted()
+    @State private var isTrusted = PushToTalkMonitor.mayListenInBackground
 
     var body: some View {
         Form {
@@ -65,7 +65,7 @@ private struct ShortcutsTab: View {
         .formStyle(.grouped)
         // Pick up a change made in System Settings.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            isTrusted = AXIsProcessTrusted()
+            isTrusted = PushToTalkMonitor.mayListenInBackground
         }
     }
 }
