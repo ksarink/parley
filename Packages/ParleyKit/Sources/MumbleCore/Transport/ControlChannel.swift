@@ -32,6 +32,9 @@ final class ControlChannel: @unchecked Sendable {
     /// Negotiated TLS version and cipher suite, once connected.
     var tlsDescription: String { negotiatedTLS.withLock { $0 } }
     private let negotiatedTLS = Mutex("")
+    /// The server's certificate, once connected.
+    var certificate: ServerCertificateDetails? { serverCertificate.withLock { $0 } }
+    private let serverCertificate = Mutex<ServerCertificateDetails?>(nil)
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "parley.control-channel")
@@ -120,6 +123,8 @@ final class ControlChannel: @unchecked Sendable {
                 let description = TLSDescription.describe(metadata.securityProtocolMetadata)
                 negotiatedTLS.withLock { $0 = description }
             }
+            let details = trustCheck.certificate
+            serverCertificate.withLock { $0 = details }
             let remote = connection.currentPath?.remoteEndpoint.map { "\($0)" } ?? "?"
             Self.log.notice("""
                 Connected to \(self.host, privacy: .public) at \(remote, privacy: .public) \
@@ -226,6 +231,8 @@ private final class TrustCheck: @unchecked Sendable {
     let port: UInt16
     let evaluator: any ServerTrustEvaluating
     private(set) var rejectedCertificate: ServerCertificateInfo?
+    /// Details of the certificate of the last evaluation.
+    private(set) var certificate: ServerCertificateDetails?
 
     init(host: String, port: UInt16, evaluator: any ServerTrustEvaluating) {
         self.host = host
@@ -240,6 +247,7 @@ private final class TrustCheck: @unchecked Sendable {
         guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate], let leaf = chain.first else {
             return false
         }
+        certificate = ServerCertificateDetails(chain: chain, isSystemTrusted: isSystemTrusted)
         let der = SecCertificateCopyData(leaf) as Data
         let info = ServerCertificateInfo(
             host: host,

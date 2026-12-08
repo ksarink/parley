@@ -89,6 +89,7 @@ public actor Session {
         guard state == .connecting else { return } // disconnected while connecting
 
         serverInfo.tls = channel.tlsDescription
+        serverInfo.certificate = channel.certificate
         let tls = serverInfo.tls
         Self.log.notice("TLS established with \(self.endpoint, privacy: .public) (\(tls, privacy: .public)); authenticating")
         setState(.synchronizing)

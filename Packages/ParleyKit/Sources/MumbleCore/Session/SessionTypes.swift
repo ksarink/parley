@@ -143,6 +143,8 @@ public struct ServerInfo: Sendable, Equatable {
     /// from before 2013 without Opus: other clients may then send old CELT audio, which
     /// Parley (like desktop Mumble 1.5+) can't play.
     public var usesOpus = true
+    /// The server's TLS certificate.
+    public var certificate: ServerCertificateDetails?
 
     public init() {}
 }

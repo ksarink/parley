@@ -127,6 +127,9 @@ struct ServerInfoView: View {
                 InfoRow("Packet loss to server", own?.fromClient.flatMap(InfoFormat.loss))
                 InfoRow("Packet loss from server", own?.fromServer.flatMap(InfoFormat.loss))
                 InfoRow("Connected for", own?.onlineSeconds.map(InfoFormat.duration))
+                if let certificate = info.certificate {
+                    CertificateRows(certificate: certificate)
+                }
             }
         }
         .padding(20)
@@ -166,6 +169,92 @@ private struct InfoRow: View {
                 Text(value).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// Everything known about a saved server before connecting: its ping answer and its
+/// certificate. Shown when resting the mouse on the status in the server list.
+struct ServerSummaryView: View {
+    let title: String
+    let status: ServerStatusMonitor.Status?
+    let certificate: ServerCertificateDetails?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                InfoSection("Server")
+                switch status {
+                case .reachable(let result):
+                    InfoRow("Version", result.version.description)
+                    InfoRow("Users", "\(result.users) of \(result.maxUsers)")
+                    InfoRow("Ping", "\(Int((result.latency / .milliseconds(1)).rounded())) ms")
+                    InfoRow(
+                        "Max voice bandwidth",
+                        result.maxBandwidth > 0 ? InfoFormat.bandwidth(UInt32(result.maxBandwidth)) : "Unlimited"
+                    )
+                case .unreachable:
+                    InfoRow("Status", "No answer to ping: the server may be offline, or UDP is blocked on the way.")
+                case nil:
+                    InfoRow("Status", "Checking…")
+                }
+                if let certificate {
+                    CertificateRows(certificate: certificate)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 400, alignment: .leading)
+        // A popover inherits the list row's environment: reset font and line limit.
+        .font(.body)
+        .lineLimit(nil)
+        .textSelection(.enabled)
+    }
+}
+
+/// The server's TLS certificate: who it's for, who issued it, how long it's valid, whether
+/// macOS trusts it, and its fingerprint (to compare with what the server admin sees).
+private struct CertificateRows: View {
+    let certificate: ServerCertificateDetails
+
+    var body: some View {
+        InfoSection("Certificate")
+        InfoRow("Issued to", certificate.subject)
+        InfoRow("Valid for", certificate.dnsNames.joined(separator: ", "))
+        InfoRow("Issued by", certificate.isSelfSigned ? "Itself (self-signed)" : certificate.issuer)
+        if let from = certificate.validFrom, let until = certificate.validUntil {
+            GridRow {
+                Text("Valid").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(from.formatted(date: .abbreviated, time: .omitted)) – \(until.formatted(date: .abbreviated, time: .omitted))")
+                    if let warning = expiryWarning(until) {
+                        Text(warning.text).foregroundStyle(warning.color)
+                    }
+                }
+            }
+        }
+        InfoRow("Trust", trust)
+        GridRow {
+            Text("SHA-256").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(certificate.fingerprint)
+                .font(.caption.monospaced())
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300, alignment: .leading)
+        }
+    }
+
+    private var trust: String {
+        if certificate.isSystemTrusted { return "Trusted by macOS" }
+        return certificate.isSelfSigned
+            ? "Not checked by an authority: you accepted it"
+            : "Not trusted by macOS: you accepted it"
+    }
+
+    private func expiryWarning(_ until: Date) -> (text: String, color: Color)? {
+        let days = Calendar.current.dateComponents([.day], from: .now, to: until).day ?? 0
+        if until < .now { return ("Expired", .red) }
+        if days < 14 { return (days <= 1 ? "Expires tomorrow" : "Expires in \(days) days", .orange) }
+        return nil
     }
 }
 
