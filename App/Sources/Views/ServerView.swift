@@ -133,9 +133,13 @@ struct ServerView: View {
             Button {
                 appModel.disconnect()
             } label: {
-                Label("Disconnect", systemImage: "phone.down.fill")
+                Label {
+                    Text("Disconnect")
+                } icon: {
+                    Image(systemName: "phone.down.fill").foregroundStyle(.red)
+                }
             }
-            .help("Disconnect")
+            .help("Disconnect (⌘W)")
         }
     }
 }

@@ -8,6 +8,13 @@ struct ParleyApp: App {
 
     static let mainWindowID = "main"
 
+    /// ⌘W in the main window while connected (or reconnecting) disconnects.
+    private var hangsUp: Bool {
+        guard MainWindowController.shared.isMainWindowKey || NSApp.keyWindow == nil,
+              let connection = appModel.connection else { return false }
+        return connection.state.isActive || appModel.reconnect != nil
+    }
+
     var body: some Scene {
         // One window: everything in it is about the one connection.
         Window("Parley", id: Self.mainWindowID) {
@@ -34,6 +41,18 @@ struct ParleyApp: App {
                 }
                 .keyboardShortcut("m")
                 Button("Zoom") { NSApp.keyWindow?.zoom(nil) }
+            }
+            // ⌘W hangs up first: disconnects while connected, and only then closes the window
+            // (which quits Parley). Other windows, like Settings, close as usual.
+            CommandGroup(replacing: .saveItem) {
+                Button(hangsUp ? "Disconnect" : "Close") {
+                    if hangsUp {
+                        appModel.disconnect()
+                    } else {
+                        NSApp.keyWindow?.performClose(nil)
+                    }
+                }
+                .keyboardShortcut("w")
             }
             CommandGroup(replacing: .help) {
                 Button("Acknowledgements") {
