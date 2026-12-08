@@ -27,7 +27,7 @@ Reference sources (local):
 - UDP voice with encrypted OCB2-AES128, automatic fallback to TCP tunnel
 - Reconnect on network change / sleep-wake
 - Input/output device selection, follows system default, handles hot-plug (AirPods etc.)
-- Menu bar extra (status + mute/deafen + quick channel switch)
+- Menu bar extra (status + mute/deafen)
 - Server certificate trust-on-first-use (TOFU) with fingerprint prompt
 
 ### Explicitly out of scope (maybe later)
@@ -42,7 +42,7 @@ Reference sources (local):
 ### Compatibility target
 - Servers: Mumble/murmur **1.4.x and 1.5+/1.6** (both voice formats). 1.3 likely works via legacy path but not a target.
 - macOS **15 Sequoia+** (Observation, modern SwiftUI, `MenuBarExtra`, `Synchronization` atomics for the lock-free audio path).
-- Apple Silicon + Intel (universal binary).
+- Apple Silicon. Intel (universal binary): undecided, later.
 
 ---
 
