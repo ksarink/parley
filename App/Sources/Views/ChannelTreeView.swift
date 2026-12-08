@@ -253,17 +253,18 @@ private struct UserRow: View {
     }
 
     @ViewBuilder private var statusIcons: some View {
+        // Left to right in your chosen order, from Recording to Friend.
         HStack(spacing: 3) {
             if user.isRecording { icon("record.circle", .red, "Recording") }
+            if !isSelf, local.isMuted { icon("speaker.slash.circle.fill", .purple, "Muted for you") }
             if user.isPrioritySpeaker { icon("star.fill", .yellow, "Priority speaker") }
             // Each state on its own, like desktop Mumble: an admin's mute/deafen and the user's
             // own can be set at the same time and are lifted separately.
-            if user.isMuted { icon("mic.slash.fill", .red, "Muted by server") }
             if user.isSuppressed { icon("mic.slash.fill", .orange, "Suppressed (not allowed to speak here)") }
             if user.isSelfMuted { icon("mic.slash.fill", .secondary, "Muted") }
-            if user.isDeafened { icon("speaker.slash.fill", .red, "Deafened by server") }
+            if user.isMuted { icon("mic.slash.fill", .red, "Muted by server") }
             if user.isSelfDeafened { icon("speaker.slash.fill", .secondary, "Deafened") }
-            if !isSelf, local.isMuted { icon("speaker.slash.circle.fill", .purple, "Muted for you") }
+            if user.isDeafened { icon("speaker.slash.fill", .red, "Deafened by server") }
             if !isSelf, !local.isMuted, local.volume != 0 {
                 icon(local.volume > 0 ? "speaker.wave.3.fill" : "speaker.wave.1.fill", .secondary,
                      "Volume for you: \(LocalVolumeView.format(local.volume))")
@@ -273,10 +274,10 @@ private struct UserRow: View {
                     title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment
                 ) { connection.fetchComment(of: user) }
             }
+            if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
             if !isSelf, local.isFriend {
                 icon("heart.fill", .pink, FriendText.summary(local))
             }
-            if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
         .font(.caption)
     }
