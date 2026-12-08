@@ -26,6 +26,8 @@ final class MicrophoneTest {
     @ObservationIgnored var onPhaseChange: (() -> Void)?
     @ObservationIgnored private let audio: AudioEngine
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The recording time; cancelling it ends the recording early.
+    @ObservationIgnored private var recordingTimer: Task<Void, Never>?
 
     /// Mixer slot for the playback; never a real session (servers count up from 0).
     private nonisolated static let playbackSession = UInt32.max
@@ -44,8 +46,10 @@ final class MicrophoneTest {
         capture.isMonitoring = true
         phase = .recording(until: .now + 5)
 
+        let timer = Task { _ = try? await Task.sleep(for: Self.duration) }
+        recordingTimer = timer
         task = Task { [weak self] in
-            try? await Task.sleep(for: Self.duration)
+            await timer.value
             capture.isMonitoring = false
             // Let the capture queue hand over the final (terminator) packet.
             try? await Task.sleep(for: .milliseconds(60))
@@ -58,7 +62,15 @@ final class MicrophoneTest {
         }
     }
 
+    /// Stops recording now and plays back what was recorded so far.
+    func playNow() {
+        guard isRecording else { return }
+        recordingTimer?.cancel()
+    }
+
     func cancel() {
+        recordingTimer?.cancel()
+        recordingTimer = nil
         task?.cancel()
         task = nil
         audio.capture.isMonitoring = false

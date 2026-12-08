@@ -207,6 +207,8 @@ private struct MicrophoneTestButton: View {
                         Text("Speak now… \(seconds) s").monospacedDigit()
                     }
                     Spacer()
+                    Button("Play", systemImage: "play.fill") { test.playNow() }
+                        .help("Stop recording and play it back now")
                     Button("Stop") { test.cancel() }
                 }
             case .playing:
