@@ -51,8 +51,11 @@ public struct User: Identifiable, Sendable, Equatable {
     /// Hash of the comment, set when the server didn't send the text itself.
     public var commentHash: Data?
     public var certificateHash: String = ""
-    /// Has a picture (Mumble's "texture"); Parley doesn't show them, but admins can remove them.
-    public var hasAvatar = false
+    /// The avatar image (Mumble's "texture": PNG or JPEG), if the server sent it. Usually it
+    /// arrives only as `avatarHash`; fetch it with `Session.requestAvatars`.
+    public var avatar: Data?
+    /// SHA-1 of the avatar, set when the server didn't send the image itself.
+    public var avatarHash: Data?
 
     public init(id: SessionID, name: String) {
         self.id = id
@@ -61,6 +64,11 @@ public struct User: Identifiable, Sendable, Equatable {
 
     /// The server has a comment we haven't fetched yet.
     public var hasUnfetchedComment: Bool { comment.isEmpty && commentHash != nil }
+
+    public var hasAvatar: Bool { avatar != nil || avatarHash != nil }
+
+    /// The server has an avatar we haven't fetched yet.
+    public var hasUnfetchedAvatar: Bool { avatar == nil && avatarHash != nil }
 
     /// Effectively cannot be heard by others.
     public var isSilenced: Bool { isMuted || isSuppressed || isSelfMuted }
@@ -167,8 +175,16 @@ public struct ServerModel: Sendable, Equatable {
             if message.comment.isEmpty { user.commentHash = nil }
         }
         if message.hasHash { user.certificateHash = message.hash }
-        if message.hasTextureHash { user.hasAvatar = !message.textureHash.isEmpty }
-        if message.hasTexture { user.hasAvatar = !message.texture.isEmpty }
+        if message.hasTextureHash {
+            let hash = message.textureHash.isEmpty ? nil : message.textureHash
+            // A different hash means a different picture: drop the stale one.
+            if hash != user.avatarHash, !message.hasTexture { user.avatar = nil }
+            user.avatarHash = hash
+        }
+        if message.hasTexture {
+            user.avatar = message.texture.isEmpty ? nil : message.texture
+            if message.texture.isEmpty { user.avatarHash = nil }
+        }
 
         users[id] = user
     }

@@ -85,6 +85,7 @@ final class AppModel {
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
     let identities = IdentitiesModel()
+    let avatars = AvatarStore()
     let accessTokens = AccessTokenStore()
     @ObservationIgnored private let chatNotifier = ChatNotifier()
     let localUsers = LocalUserSettings()
@@ -253,7 +254,7 @@ final class AppModel {
         configuration.accessTokens = accessTokens.tokens(for: configuration.address)
         let connection = ConnectionModel(
             configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode,
-            localUsers: localUsers, accessTokens: accessTokens
+            localUsers: localUsers, accessTokens: accessTokens, avatars: avatars, identityID: lastIdentityID
         )
         connection.restore = restore
         connection.onStateChange = { [weak self, weak connection] state in

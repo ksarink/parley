@@ -1,3 +1,4 @@
+import AppKit
 import MumbleCore
 import SwiftUI
 
@@ -10,7 +11,12 @@ struct UserInfoView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(user.name).font(.headline)
+            HStack(spacing: 10) {
+                if let avatar = connection.avatarImages[user.id] {
+                    AvatarView(image: avatar, size: 48, isTalking: false)
+                }
+                Text(user.name).font(.headline)
+            }
             if let stats {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                     InfoRow("Client", InfoFormat.client(stats))
@@ -158,5 +164,63 @@ enum InfoFormat {
         packets.lossRate.map {
             "\($0.formatted(.percent.precision(.fractionLength(1)))) (\(packets.lost) lost, \(packets.late) late)"
         }
+    }
+}
+
+/// A round avatar; a green ring while the user talks.
+struct AvatarView: View {
+    let image: NSImage
+    let size: CGFloat
+    let isTalking: Bool
+
+    var body: some View {
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(.circle)
+            .overlay {
+                Circle().strokeBorder(isTalking ? Color.green : Color.secondary.opacity(0.3), lineWidth: isTalking ? 2 : 0.5)
+            }
+    }
+}
+
+/// Shows an avatar larger in a popover while the mouse rests on it (after a short delay, like a
+/// tooltip, so moving across the list doesn't flash it).
+struct AvatarHoverPreview: ViewModifier {
+    let image: NSImage
+    let name: String
+    @State private var isHovering = false
+    @State private var showsPreview = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(.circle)
+            .onHover { hovering in
+                isHovering = hovering
+                guard hovering else {
+                    showsPreview = false
+                    return
+                }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    if isHovering { showsPreview = true }
+                }
+            }
+            .popover(isPresented: $showsPreview, arrowEdge: .trailing) {
+                VStack(spacing: 8) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: 128, height: 128)
+                        .clipShape(.rect(cornerRadius: 10))
+                    Text(name)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                }
+                .padding(12)
+            }
     }
 }

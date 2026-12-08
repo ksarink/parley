@@ -53,6 +53,7 @@ struct UserMenu: View {
         var register: () -> Void
         var showInfo: () -> Void
         var present: (UserSheet) -> Void
+        var chooseAvatar: () -> Void
     }
 
     let user: User
@@ -79,6 +80,10 @@ struct UserMenu: View {
             .disabled(!hasComment)
         if isSelf {
             Button(hasComment ? "Edit Comment…" : "Add Comment…", action: actions.editComment)
+            Button(user.hasAvatar ? "Change Avatar…" : "Set Avatar…", action: actions.chooseAvatar)
+            if user.hasAvatar {
+                Button("Remove Avatar") { connection.removeOwnAvatar() }
+            }
             if user.userID == nil {
                 Divider()
                 Button("Register…", action: actions.register)

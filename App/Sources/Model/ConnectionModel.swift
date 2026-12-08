@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MumbleAudio
 import MumbleCore
@@ -37,6 +38,15 @@ final class ConnectionModel {
     var unread: [Conversation: Int] = [:]
     /// Latest connection statistics per user, as requested.
     var userStatistics: [SessionID: UserStatistics] = [:]
+    /// Decoded avatars per user.
+    var avatarImages: [SessionID: NSImage] = [:]
+    /// Where our own avatar is kept, and for which identity.
+    let avatarStore: AvatarStore
+    let identityID: UUID?
+    /// The avatar data each image in `avatarImages` was made from, and fetches already asked for.
+    @ObservationIgnored var avatarSources: [SessionID: Data] = [:]
+    @ObservationIgnored var requestedAvatars: Set<Data> = []
+    @ObservationIgnored var sentOwnAvatar = false
 
     // MARK: Voice
     /// Sessions currently heard (and ourselves while transmitting).
@@ -80,8 +90,11 @@ final class ConnectionModel {
     /// `audio` and `microphoneTest` are shared by all connections, but only one at a time uses them.
     init(
         configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?,
-        transmitMode: TransmitMode, localUsers: LocalUserSettings, accessTokens: AccessTokenStore
+        transmitMode: TransmitMode, localUsers: LocalUserSettings, accessTokens: AccessTokenStore,
+        avatars: AvatarStore, identityID: UUID?
     ) {
+        avatarStore = avatars
+        self.identityID = identityID
         address = configuration.address
         self.localUsers = localUsers
         accessTokenStore = accessTokens
@@ -170,6 +183,7 @@ final class ConnectionModel {
                 chat += ChatEvents.describe(from: self.model, to: model).map { .event(ChatEvent(date: now, text: $0)) }
             }
             self.model = model
+            updateAvatars()
             updateLocalGains()
             updateAudio()
             applyRestoreIfReady()

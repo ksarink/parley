@@ -212,6 +212,7 @@ public actor Session {
                 if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
                 if message.hasAllowHtml { serverInfo.allowsHTML = message.allowHtml }
                 if message.hasMessageLength { serverInfo.messageLength = message.messageLength }
+                if message.hasImageMessageLength { serverInfo.imageMessageLength = message.imageMessageLength }
                 if message.hasMaxUsers { serverInfo.maxUsers = message.maxUsers }
                 emit(.serverInfo(serverInfo))
 

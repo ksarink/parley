@@ -249,6 +249,10 @@ Each milestone ends with something runnable and tested.
 - Server info: server version and OS, connection (TLS version, cipher, certificate),
   UDP or TCP voice, ping and packet loss, bandwidth, max users; per user: client version,
   OS and ping (`UserStats`)
+- Avatars: shown as a small round picture in the tree (green ring while talking) and in the
+  user information; set your own from an image file (cropped square, scaled down and
+  compressed to the server's image size limit), remembered per identity and sent again on
+  every connect (the server only keeps avatars of registered users)
 - ✅ Exit: the team doesn't need desktop Mumble for these anymore
 
 ### M5 — Robustness (1–1.5 weeks)

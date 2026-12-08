@@ -1,3 +1,4 @@
+import AppKit
 import MumbleCore
 import MumbleRichText
 import SwiftUI
@@ -144,6 +145,7 @@ private struct UserRow: View {
     @State private var confirmsRegistration = false
     @State private var showsInfo = false
     @State private var sheet: UserSheet?
+    @State private var avatarError: String?
 
     private var isSelf: Bool { user.id == connection.model.ownSession }
     private var isTalking: Bool { connection.talking.contains(user.id) }
@@ -155,14 +157,21 @@ private struct UserRow: View {
             // Always the symbol with waves, so the person never shifts; the waves are only
             // visible while talking, and then the whole icon is green. Palette layers: person,
             // then waves.
-            Image(systemName: "person.wave.2.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(
-                    isTalking ? Color.green : isSelf ? Color.accentColor : .secondary,
-                    isTalking ? Color.green : .clear
-                )
-                .frame(width: 22)
-                .accessibilityLabel(isTalking ? "Talking" : "")
+            if let avatar = connection.avatarImages[user.id] {
+                AvatarView(image: avatar, size: 18, isTalking: isTalking)
+                    .modifier(AvatarHoverPreview(image: avatar, name: user.name))
+                    .frame(width: 22)
+                    .accessibilityLabel(isTalking ? "Talking" : "")
+            } else {
+                Image(systemName: "person.wave.2.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(
+                        isTalking ? Color.green : isSelf ? Color.accentColor : .secondary,
+                        isTalking ? Color.green : .clear
+                    )
+                    .frame(width: 22)
+                    .accessibilityLabel(isTalking ? "Talking" : "")
+            }
             Text(user.name)
                 .fontWeight(isSelf ? .semibold : .regular)
             if let nickname = connection.localUsers.nickname(for: user) {
@@ -178,7 +187,7 @@ private struct UserRow: View {
                 actions: UserMenu.Actions(
                     showVolume: { showsVolume = true }, showComment: { showsComment = true },
                     editComment: { editsComment = true }, register: { confirmsRegistration = true },
-                    showInfo: { showsInfo = true }, present: { sheet = $0 }
+                    showInfo: { showsInfo = true }, present: { sheet = $0 }, chooseAvatar: chooseAvatar
                 )
             )
         }
@@ -191,6 +200,11 @@ private struct UserRow: View {
         }
         .popover(isPresented: $showsInfo, arrowEdge: .trailing) {
             UserInfoView(user: user, connection: connection)
+        }
+        .alert("Avatar", isPresented: Binding { avatarError != nil } set: { if !$0 { avatarError = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(avatarError ?? "")
         }
         .confirmationDialog("Register “\(user.name)” on this server?", isPresented: $confirmsRegistration) {
             Button("Register") { connection.registerSelf() }
@@ -220,6 +234,18 @@ private struct UserRow: View {
         .popover(isPresented: $showsComment, arrowEdge: .trailing) {
             CommentView(title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment)
                 .onAppear { connection.fetchComment(of: user) }
+        }
+    }
+
+    private func chooseAvatar() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a picture. Parley crops it to a square and makes it small."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try connection.setOwnAvatar(fromImage: Data(contentsOf: url))
+        } catch {
+            avatarError = "\(error)"
         }
     }
 

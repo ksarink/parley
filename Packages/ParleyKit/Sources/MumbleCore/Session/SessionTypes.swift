@@ -135,6 +135,8 @@ public struct ServerInfo: Sendable, Equatable {
     public var maxUsers: UInt32?
     public var allowsHTML = true
     public var messageLength: UInt32?
+    /// Largest message with an image (and largest avatar) in bytes; 0 or nil: no limit known.
+    public var imageMessageLength: UInt32?
     /// Negotiated TLS version and cipher suite, e.g. "TLS 1.3, TLS_AES_256_GCM_SHA384".
     public var tls: String = ""
 

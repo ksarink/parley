@@ -67,6 +67,24 @@ extension Session {
         send(.requestBlob, message)
     }
 
+    /// Asks the server for these users' avatars; they arrive as `UserState` updates.
+    public func requestAvatars(of sessions: [SessionID]) {
+        guard !sessions.isEmpty else { return }
+        var message = MumbleProto_RequestBlob()
+        message.sessionTexture = sessions
+        send(.requestBlob, message)
+    }
+
+    /// Sets our own avatar (PNG or JPEG; empty removes it). The server refuses images larger
+    /// than its image message limit (`ServerInfo.imageMessageLength`).
+    public func setOwnAvatar(_ image: Data) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.texture = image
+        send(.userState, message)
+    }
+
     /// Asks the server for the full descriptions of these channels; they arrive as
     /// `ChannelState` updates.
     public func requestChannelDescriptions(of channels: [ChannelID]) {
