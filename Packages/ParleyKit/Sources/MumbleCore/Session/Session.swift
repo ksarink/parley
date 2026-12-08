@@ -1,0 +1,334 @@
+import Foundation
+import MumbleProto
+import os
+import SwiftProtobuf
+
+/// One connection to one Mumble server.
+///
+/// Owns the control channel, applies server messages to a `ServerModel`, and publishes
+/// everything the UI needs through `events`. A `Session` is single-use: after it
+/// disconnects, create a new one to reconnect.
+public actor Session {
+    public nonisolated let events: AsyncStream<SessionEvent>
+    public nonisolated let configuration: SessionConfiguration
+
+    public private(set) var state: SessionState = .idle
+    public private(set) var model = ServerModel()
+    public private(set) var serverInfo = ServerInfo()
+    public private(set) var cryptParameters: CryptParameters?
+
+    private let eventsContinuation: AsyncStream<SessionEvent>.Continuation
+    private var channel: ControlChannel?
+    private var receiveTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
+    private var lastReceived = ContinuousClock.now
+    private let clock = ContinuousClock()
+    private let start = ContinuousClock.now
+
+    private static let log = Logger(subsystem: "Parley", category: "Session")
+
+    /// Send a ping this often; the server drops clients silent for ~30 s.
+    static let pingInterval: Duration = .seconds(5)
+    /// Give up when nothing was received for this long.
+    static let receiveTimeout: Duration = .seconds(30)
+    /// Give up when the initial sync does not finish within this time.
+    static let syncTimeout: Duration = .seconds(20)
+
+    public init(configuration: SessionConfiguration) {
+        self.configuration = configuration
+        (events, eventsContinuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
+    }
+
+    deinit {
+        eventsContinuation.finish()
+    }
+
+    // MARK: - Public API
+
+    public func connect() async {
+        guard state == .idle else { return }
+        setState(.connecting)
+
+        let channel = ControlChannel(
+            host: configuration.address.host,
+            port: configuration.address.port,
+            identity: configuration.identity,
+            trust: configuration.trust
+        )
+        self.channel = channel
+
+        do {
+            try await channel.start()
+        } catch {
+            return end(Self.reason(for: error))
+        }
+        guard state == .connecting else { return } // disconnected while connecting
+
+        setState(.synchronizing)
+        lastReceived = clock.now
+        receiveTask = Task { [weak self] in await self?.receiveLoop(channel) }
+        pingTask = Task { [weak self] in await self?.pingLoop() }
+
+        sendVersion()
+        sendAuthenticate()
+    }
+
+    public func disconnect() {
+        end(.userRequested)
+    }
+
+    public func joinChannel(_ channelID: ChannelID) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.channelID = channelID
+        send(.userState, message)
+    }
+
+    public func setSelfMute(_ mute: Bool, deafen: Bool) {
+        guard let own = model.ownSession else { return }
+        var message = MumbleProto_UserState()
+        message.session = own
+        message.selfMute = mute || deafen // deafened implies muted
+        message.selfDeaf = deafen
+        send(.userState, message)
+    }
+
+    public func sendTextMessage(_ text: String, toChannel channelID: ChannelID) {
+        var message = MumbleProto_TextMessage()
+        message.channelID = [channelID]
+        message.message = text
+        send(.textMessage, message)
+    }
+
+    // MARK: - Loops
+
+    private func receiveLoop(_ channel: ControlChannel) async {
+        do {
+            for try await batch in channel.frames {
+                lastReceived = clock.now
+                var modelChanged = false
+                for frame in batch {
+                    modelChanged = handle(frame) || modelChanged
+                    guard state.isActive else { return }
+                }
+                if modelChanged { emit(.model(model)) }
+            }
+            end(.closedByServer)
+        } catch {
+            end(Self.reason(for: error))
+        }
+    }
+
+    private func pingLoop() async {
+        let connectStarted = clock.now
+        while !Task.isCancelled, state.isActive {
+            try? await Task.sleep(for: Self.pingInterval)
+            guard state.isActive else { return }
+
+            if state == .synchronizing, clock.now - connectStarted > Self.syncTimeout {
+                return end(.timedOut)
+            }
+            if clock.now - lastReceived > Self.receiveTimeout {
+                return end(.timedOut)
+            }
+            var ping = MumbleProto_Ping()
+            ping.timestamp = timestamp()
+            send(.ping, ping)
+        }
+    }
+
+    // MARK: - Message handling
+
+    /// Handles one frame. Returns whether the server model changed.
+    /// Malformed messages are logged and skipped: a bad message must never take down the client.
+    private func handle(_ frame: Frame) -> Bool {
+        guard let type = frame.messageType else {
+            Self.log.debug("Ignoring unknown message type \(frame.type)")
+            return false
+        }
+        do {
+            switch type {
+            case .version:
+                let message = try MumbleProto_Version(serializedBytes: frame.payload)
+                if message.hasVersionV2 {
+                    serverInfo.version = ProtocolVersion(v2: message.versionV2)
+                } else if message.hasVersionV1 {
+                    serverInfo.version = ProtocolVersion(v1: message.versionV1)
+                }
+                serverInfo.release = message.release
+                serverInfo.os = message.os
+                emit(.serverInfo(serverInfo))
+
+            case .reject:
+                let message = try MumbleProto_Reject(serializedBytes: frame.payload)
+                end(.rejected(RejectReason(message.type), message: message.reason))
+
+            case .serverSync:
+                let message = try MumbleProto_ServerSync(serializedBytes: frame.payload)
+                model.ownSession = message.session
+                if message.hasMaxBandwidth { serverInfo.maxBandwidth = message.maxBandwidth }
+                if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
+                emit(.serverInfo(serverInfo))
+                setState(.connected)
+                return true
+
+            case .serverConfig:
+                let message = try MumbleProto_ServerConfig(serializedBytes: frame.payload)
+                if message.hasMaxBandwidth { serverInfo.maxBandwidth = message.maxBandwidth }
+                if message.hasWelcomeText { serverInfo.welcomeText = message.welcomeText }
+                if message.hasAllowHtml { serverInfo.allowsHTML = message.allowHtml }
+                if message.hasMessageLength { serverInfo.messageLength = message.messageLength }
+                if message.hasMaxUsers { serverInfo.maxUsers = message.maxUsers }
+                emit(.serverInfo(serverInfo))
+
+            case .channelState:
+                model.apply(try MumbleProto_ChannelState(serializedBytes: frame.payload))
+                return true
+
+            case .channelRemove:
+                model.apply(try MumbleProto_ChannelRemove(serializedBytes: frame.payload))
+                return true
+
+            case .userState:
+                model.apply(try MumbleProto_UserState(serializedBytes: frame.payload))
+                return true
+
+            case .userRemove:
+                let message = try MumbleProto_UserRemove(serializedBytes: frame.payload)
+                if message.session == model.ownSession {
+                    let actor = message.hasActor ? model.users[message.actor]?.name : nil
+                    end(.kicked(by: actor, reason: message.reason, banned: message.ban))
+                    return false
+                }
+                model.apply(message)
+                return true
+
+            case .cryptSetup:
+                let message = try MumbleProto_CryptSetup(serializedBytes: frame.payload)
+                if message.hasKey, message.hasClientNonce, message.hasServerNonce {
+                    cryptParameters = CryptParameters(
+                        key: message.key, clientNonce: message.clientNonce, serverNonce: message.serverNonce
+                    )
+                }
+                // Resync requests (server nonce only) are handled once UDP exists (M3).
+
+            case .textMessage:
+                let message = try MumbleProto_TextMessage(serializedBytes: frame.payload)
+                let sender = message.hasActor ? message.actor : nil
+                emit(.textMessage(ChatMessage(
+                    date: Date(),
+                    sender: sender,
+                    senderName: sender.flatMap { model.users[$0]?.name } ?? "Server",
+                    channelIDs: message.channelID + message.treeID,
+                    isPrivate: !message.session.isEmpty,
+                    html: message.message
+                )))
+
+            case .permissionDenied:
+                let message = try MumbleProto_PermissionDenied(serializedBytes: frame.payload)
+                emit(.permissionDenied(Self.describe(message)))
+
+            case .ping:
+                let message = try MumbleProto_Ping(serializedBytes: frame.payload)
+                if message.hasTimestamp, message.timestamp <= timestamp() {
+                    emit(.latency(.microseconds(Int64(timestamp() - message.timestamp))))
+                }
+
+            case .udpTunnel, .codecVersion, .permissionQuery, .suggestConfig, .userStats, .acl, .banList,
+                 .queryUsers, .contextAction, .contextActionModify, .userList, .voiceTarget, .requestBlob,
+                 .pluginDataTransmission, .authenticate:
+                break // Not needed yet.
+            }
+        } catch {
+            Self.log.error("Ignoring malformed \(String(describing: type)) message: \(error)")
+        }
+        return false
+    }
+
+    // MARK: - Sending
+
+    private func sendVersion() {
+        var message = MumbleProto_Version()
+        message.versionV1 = ProtocolVersion.client.v1
+        message.versionV2 = ProtocolVersion.client.v2
+        message.release = "Parley"
+        message.os = "macOS"
+        message.osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        send(.version, message)
+    }
+
+    private func sendAuthenticate() {
+        var message = MumbleProto_Authenticate()
+        message.username = configuration.username
+        if !configuration.password.isEmpty { message.password = configuration.password }
+        message.tokens = configuration.accessTokens
+        message.opus = true
+        send(.authenticate, message)
+    }
+
+    private func send(_ type: MessageType, _ message: some SwiftProtobuf.Message) {
+        guard let channel, state.isActive else { return }
+        do {
+            channel.send(try Frame(type, message))
+        } catch {
+            Self.log.error("Failed to encode \(String(describing: type)): \(error)")
+        }
+    }
+
+    // MARK: - State
+
+    private func setState(_ newState: SessionState) {
+        guard state != newState else { return }
+        state = newState
+        emit(.state(newState))
+    }
+
+    private func end(_ reason: DisconnectReason) {
+        guard state.isActive || state == .idle else { return }
+        setState(.disconnected(reason))
+        pingTask?.cancel()
+        receiveTask?.cancel()
+        channel?.cancel()
+        channel = nil
+        eventsContinuation.finish()
+    }
+
+    private func emit(_ event: SessionEvent) {
+        eventsContinuation.yield(event)
+    }
+
+    /// Microseconds since the session was created; echoed back by the server in pings.
+    private func timestamp() -> UInt64 {
+        let elapsed = clock.now - start
+        return UInt64(elapsed.components.seconds) * 1_000_000 + UInt64(elapsed.components.attoseconds / 1_000_000_000_000)
+    }
+
+    private static func reason(for error: any Error) -> DisconnectReason {
+        switch error as? ControlChannelError {
+        case .untrustedCertificate(let info): .untrustedCertificate(info)
+        case .connectionFailed(let message): .connectionFailed(message)
+        case .closedByServer: .closedByServer
+        case .framing(let framing): .protocolError(String(describing: framing))
+        case .timedOut: .timedOut
+        case nil: .connectionFailed(error.localizedDescription)
+        }
+    }
+
+    private static func describe(_ message: MumbleProto_PermissionDenied) -> String {
+        if message.hasReason, !message.reason.isEmpty { return message.reason }
+        return switch message.type {
+        case .permission: "You don't have permission to do that."
+        case .channelName: "Invalid channel name."
+        case .textTooLong: "The message is too long."
+        case .temporaryChannel: "Not allowed in a temporary channel."
+        case .missingCertificate: "This requires a client certificate."
+        case .userName: "Invalid username."
+        case .channelFull: "The channel is full."
+        case .nestingLimit: "Channel nesting limit reached."
+        case .channelCountLimit: "Channel limit reached."
+        case .channelListenerLimit, .userListenerLimit: "Listener limit reached."
+        default: "Permission denied."
+        }
+    }
+}

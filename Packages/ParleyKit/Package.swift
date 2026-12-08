@@ -10,6 +10,9 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.42.1"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.10.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.15.0"),
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.4.0"),
     ],
     targets: [
         // MARK: C libraries (vendored by Tools/vendor-c-libs.sh)
@@ -50,7 +53,14 @@ let package = Package(
         /// Protocol, server model, crypto, transport. No AppKit / UI.
         .target(
             name: "MumbleCore",
-            dependencies: ["MumbleProto"]
+            dependencies: [
+                "MumbleProto",
+                .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+                .product(name: "X509", package: "swift-certificates"),
+                .product(name: "SwiftASN1", package: "swift-asn1"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]
         ),
         /// Audio engine, Opus codec, jitter buffer, mixer.
         .target(

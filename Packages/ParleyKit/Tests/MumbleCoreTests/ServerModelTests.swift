@@ -1,0 +1,109 @@
+import MumbleProto
+import Testing
+@testable import MumbleCore
+
+struct ServerModelTests {
+    private func channel(_ id: UInt32, parent: UInt32? = nil, name: String? = nil, position: Int32? = nil)
+        -> MumbleProto_ChannelState {
+        var message = MumbleProto_ChannelState()
+        message.channelID = id
+        if let parent { message.parent = parent }
+        if let name { message.name = name }
+        if let position { message.position = position }
+        return message
+    }
+
+    private func user(_ session: UInt32, name: String? = nil, channel: UInt32? = nil, selfMute: Bool? = nil)
+        -> MumbleProto_UserState {
+        var message = MumbleProto_UserState()
+        message.session = session
+        if let name { message.name = name }
+        if let channel { message.channelID = channel }
+        if let selfMute { message.selfMute = selfMute }
+        return message
+    }
+
+    /// A typical initial sync: root, nested channels, users.
+    private func syncedModel() -> ServerModel {
+        var model = ServerModel()
+        model.apply(channel(0, name: "Root"))
+        model.apply(channel(1, parent: 0, name: "Lobby", position: 0))
+        model.apply(channel(2, parent: 0, name: "Gaming", position: 1))
+        model.apply(channel(3, parent: 2, name: "Squad A"))
+        model.apply(user(10, name: "alice", channel: 1))
+        model.apply(user(11, name: "Bob", channel: 1))
+        model.apply(user(12, name: "carol"))
+        model.ownSession = 12
+        return model
+    }
+
+    @Test func buildsTree() {
+        let model = syncedModel()
+        #expect(model.channels[0]?.parentID == nil)
+        #expect(model.subchannels(of: 0).map(\.name) == ["Lobby", "Gaming"])
+        #expect(model.subchannels(of: 2).map(\.name) == ["Squad A"])
+        #expect(model.users(in: 1).map(\.name) == ["alice", "Bob"])
+        #expect(model.users(in: 0).map(\.name) == ["carol"]) // no channel_id → root
+        #expect(model.ownUser?.name == "carol")
+    }
+
+    @Test func partialUpdatesKeepOtherFields() {
+        var model = syncedModel()
+        model.apply(user(10, selfMute: true))
+        #expect(model.users[10]?.name == "alice")
+        #expect(model.users[10]?.channelID == 1)
+        #expect(model.users[10]?.isSelfMuted == true)
+
+        model.apply(user(10, channel: 3))
+        #expect(model.users(in: 3).map(\.name) == ["alice"])
+        #expect(model.users[10]?.isSelfMuted == true)
+    }
+
+    @Test func renameAndMoveChannel() {
+        var model = syncedModel()
+        model.apply(channel(3, parent: 1, name: "Squad B"))
+        #expect(model.subchannels(of: 1).map(\.name) == ["Squad B"])
+        #expect(model.subchannels(of: 2).isEmpty)
+    }
+
+    @Test func removingChannelRemovesSubtreeAndLinks() {
+        var model = syncedModel()
+        var link = channel(1)
+        link.linksAdd = [2]
+        model.apply(link)
+        #expect(model.channels[1]?.links == [2])
+
+        var remove = MumbleProto_ChannelRemove()
+        remove.channelID = 2
+        model.apply(remove)
+        #expect(model.channels[2] == nil)
+        #expect(model.channels[3] == nil) // child removed too
+        #expect(model.channels[1]?.links.isEmpty == true)
+    }
+
+    @Test func rootChannelCannotBeRemovedOrReparented() {
+        var model = syncedModel()
+        var remove = MumbleProto_ChannelRemove()
+        remove.channelID = 0
+        model.apply(remove)
+        model.apply(channel(0, parent: 1))
+        #expect(model.channels[0] != nil)
+        #expect(model.channels[0]?.parentID == nil)
+    }
+
+    @Test func userRemove() {
+        var model = syncedModel()
+        var remove = MumbleProto_UserRemove()
+        remove.session = 11
+        model.apply(remove)
+        #expect(model.users(in: 1).map(\.name) == ["alice"])
+    }
+
+    @Test func messagesWithoutIDsAreIgnored() {
+        var model = syncedModel()
+        let before = model
+        model.apply(MumbleProto_ChannelState())
+        model.apply(MumbleProto_UserState())
+        #expect(model == before)
+    }
+}

@@ -36,6 +36,10 @@ open Parley.xcodeproj
 
 # Test servers (superuser password: parley-dev)
 docker compose -f Tools/test-server/docker-compose.yml up -d
+
+# Integration tests against those servers (also adds + removes a temporary
+# test certificate in the login keychain)
+cd Packages/ParleyKit && PARLEY_INTEGRATION=1 swift test
 ```
 
 ## Updating dependencies

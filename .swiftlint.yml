@@ -1,6 +1,11 @@
 disabled_rules:
   - trailing_comma   # trailing commas keep diffs clean
 
+included:
+  - App
+  - Packages/ParleyKit/Sources
+  - Packages/ParleyKit/Tests
+
 excluded:
   - Packages/ParleyKit/Sources/MumbleProto   # generated
   - Packages/ParleyKit/Sources/COpus
@@ -25,7 +30,19 @@ implicitly_unwrapped_optional:
   severity: error
 
 identifier_name:
-  excluded: [n, i, id, v1, v2, ok]
+  excluded: [n, i, id, v1, v2, ok, os, by]
 line_length:
   warning: 140
   ignores_comments: true
+
+# Protocol dispatch is a flat switch over message types; count it as one branch.
+cyclomatic_complexity:
+  ignores_case_statements: true
+  warning: 16   # applying partial protocol updates is one `if has…` per field
+type_body_length:
+  warning: 350
+large_tuple:
+  warning: 3
+function_body_length:
+  warning: 120
+  error: 200

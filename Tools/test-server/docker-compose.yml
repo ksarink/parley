@@ -12,6 +12,7 @@ services:
     environment:
       MUMBLE_SUPERUSER_PASSWORD: parley-dev
       MUMBLE_CONFIG_WELCOMETEXT: "Parley test server (1.4)"
+      MUMBLE_CONFIG_AUTOBANATTEMPTS: "0"   # tests reconnect a lot; don't ban the host
     volumes:
       - ./data/legacy:/data
 
@@ -23,5 +24,6 @@ services:
     environment:
       MUMBLE_SUPERUSER_PASSWORD: parley-dev
       MUMBLE_CONFIG_WELCOMETEXT: "Parley test server (latest)"
+      MUMBLE_CONFIG_AUTOBANATTEMPTS: "0"
     volumes:
       - ./data/current:/data
