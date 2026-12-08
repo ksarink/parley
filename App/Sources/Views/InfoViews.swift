@@ -12,6 +12,7 @@ struct UserInfoView: View {
 
     private var stats: UserStatistics? { connection.userStatistics[user.id] }
     private var hasComment: Bool { !user.comment.isEmpty || user.commentHash != nil }
+    private var friend: LocalUserSettings.Entry { connection.localUsers.entry(for: user) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -21,7 +22,27 @@ struct UserInfoView: View {
                     AvatarView(image: avatar, size: 72, isTalking: false)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(user.name).font(.headline)
+                    HStack(spacing: 6) {
+                        Text(user.name).font(.headline)
+                        if let nickname = connection.localUsers.nickname(for: user) {
+                            NicknameText(nickname)
+                        }
+                        if friend.isFriend {
+                            Image(systemName: "heart.fill").foregroundStyle(.pink).help(FriendText.summary(friend))
+                        }
+                    }
+                    if friend.isFriend, let since = friend.friendSince {
+                        Text("Friend since \(since.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if friend.isFriend, let note = friend.note {
+                        // Only on this Mac.
+                        Label(note, systemImage: "note.text")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .help("Your note (only on this Mac)")
+                    }
                     if hasComment { comment }
                 }
             }

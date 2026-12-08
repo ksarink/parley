@@ -7,7 +7,7 @@ enum ChannelSheet: Identifiable {
 }
 
 enum UserSheet: Identifiable {
-    case nickname, kick, ban
+    case nickname, friend, kick, ban
     var id: Self { self }
 }
 
@@ -72,6 +72,13 @@ struct UserMenu: View {
                 local.isMuted
             } set: { connection.setLocallyMuted($0, for: user) })
             Button(local.nickname == nil ? "Set Nickname…" : "Change Nickname…") { actions.present(.nickname) }
+            Divider()
+            if local.isFriend {
+                Button(local.note == nil ? "Add Note…" : "Edit Note…") { actions.present(.friend) }
+                Button("Remove Friend") { connection.localUsers.setFriend(false, for: user) }
+            } else {
+                Button("Add Friend…") { actions.present(.friend) }
+            }
             Divider()
         }
         Button("View Comment…", action: actions.showComment)

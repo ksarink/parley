@@ -4,7 +4,8 @@ import Observation
 import Synchronization
 
 /// Per-user volume and mute that only change what you hear, like desktop Mumble's "Local Volume
-/// Adjustment" and "Local Mute", and nicknames only you see. Nobody else is told about them.
+/// Adjustment" and "Local Mute", and nicknames, friends and notes only you see. Nobody else is
+/// told about them: they never leave this Mac.
 ///
 /// Remembered by certificate hash, so they survive reconnects and name changes. Users without
 /// a certificate (very rare) are remembered by name.
@@ -16,6 +17,13 @@ final class LocalUserSettings {
         var isMuted = false
         /// Your own name for this user, shown next to their real name.
         var nickname: String?
+        var isFriend = false
+        /// A note about a friend, only for you.
+        var note: String?
+        /// The friend's name when last seen (for a list of friends who aren't online).
+        var friendName: String?
+        /// When you marked them as a friend.
+        var friendSince: Date?
     }
 
     static let volumeRange: ClosedRange<Double> = -30...30
@@ -54,6 +62,18 @@ final class LocalUserSettings {
         var entry = entry(for: user)
         let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         entry.nickname = trimmed.isEmpty ? nil : trimmed
+        store(entry, for: user)
+    }
+
+    /// Marks someone as a friend (with an optional note), or no longer; that also drops the note.
+    func setFriend(_ isFriend: Bool, note: String? = nil, for user: User) {
+        var entry = entry(for: user)
+        // Editing the note keeps the original date.
+        entry.friendSince = isFriend ? entry.friendSince ?? .now : nil
+        entry.isFriend = isFriend
+        entry.friendName = isFriend ? user.name : nil
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        entry.note = isFriend && !trimmed.isEmpty ? trimmed : nil
         store(entry, for: user)
     }
 

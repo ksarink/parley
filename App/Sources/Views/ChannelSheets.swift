@@ -212,6 +212,58 @@ struct NicknameSheet: View {
     }
 }
 
+/// Adds someone as a friend, with an optional note; or edits the note. Only on this Mac.
+struct FriendSheet: View {
+    let user: User
+    let connection: ConnectionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var note = ""
+
+    private var isFriend: Bool { connection.localUsers.entry(for: user).isFriend }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(isFriend ? "Note about “\(user.name)”" : "Add “\(user.name)” as a Friend").font(.headline)
+            Text("""
+                Friends get a heart in the channel list, on every server. The friend and the note \
+                stay on this Mac: nobody else, not even the server, is told.
+                """)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Note (optional)", text: $note, axis: .vertical)
+                .lineLimit(3...8)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(isFriend ? "Save" : "Add Friend", action: save)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+        .onAppear { note = connection.localUsers.entry(for: user).note ?? "" }
+    }
+
+    private func save() {
+        connection.localUsers.setFriend(true, note: note, for: user)
+        dismiss()
+    }
+}
+
+/// How a friend is described in tooltips: since when, and the note.
+enum FriendText {
+    static func summary(_ entry: LocalUserSettings.Entry) -> String {
+        var text = "Friend"
+        if let since = entry.friendSince {
+            text += " since \(since.formatted(date: .abbreviated, time: .omitted))"
+        }
+        if let note = entry.note { text += ": \(note)" }
+        return text
+    }
+}
+
 /// Kick or ban with a reason.
 struct ModerationSheet: View {
     let user: User

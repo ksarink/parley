@@ -196,6 +196,7 @@ private struct UserRow: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .nickname: NicknameSheet(user: user, connection: connection)
+            case .friend: FriendSheet(user: user, connection: connection)
             case .kick: ModerationSheet(user: user, isBan: false, connection: connection)
             case .ban: ModerationSheet(user: user, isBan: true, connection: connection)
             }
@@ -271,6 +272,9 @@ private struct UserRow: View {
                 CommentBadge(
                     title: "Comment of \(user.name)", html: user.comment, isLoading: user.hasUnfetchedComment
                 ) { connection.fetchComment(of: user) }
+            }
+            if !isSelf, local.isFriend {
+                icon("heart.fill", .pink, FriendText.summary(local))
             }
             if user.userID != nil { icon("checkmark.seal.fill", .green, "Registered") }
         }
