@@ -8,18 +8,21 @@ struct SavedServer: Codable, Hashable, Identifiable {
     var host: String
     var port: UInt16
     var username: String
+    /// Identity used last time; nil means the default one.
+    var identityID: UUID?
 
     /// Same server and name, regardless of how the host was capitalised.
     var id: String { "\(username)@\(host.lowercased()):\(port)" }
 
-    init(host: String, port: UInt16, username: String) {
+    init(host: String, port: UInt16, username: String, identityID: UUID? = nil) {
         self.host = host.trimmingCharacters(in: .whitespaces)
         self.port = port
         self.username = username.trimmingCharacters(in: .whitespaces)
+        self.identityID = identityID
     }
 
     init(_ form: ConnectForm) {
-        self.init(host: form.host, port: form.port, username: form.username)
+        self.init(host: form.host, port: form.port, username: form.username, identityID: form.identityID)
     }
 }
 
@@ -76,6 +79,8 @@ final class ServerList {
     func recordConnection(to server: SavedServer) {
         history.removeAll { $0.id == server.id }
         history.insert(server, at: 0)
+        // A favorite remembers the identity used last, too.
+        if let index = favorites.firstIndex(where: { $0.id == server.id }) { favorites[index].identityID = server.identityID }
         // Keep enough that favorites don't push real recents out.
         history = Array(history.prefix(Self.maxRecents + favorites.count))
         save()

@@ -7,6 +7,10 @@ struct ConnectView: View {
     let isFavorite: Bool
     let onToggleFavorite: () -> Void
     let onConnect: () -> Void
+    @Environment(AppModel.self) private var appModel
+
+    private var identities: IdentitiesModel { appModel.identities }
+    private var showsIdentityMenu: Bool { identities.entries.count > 1 }
 
     var body: some View {
         // Scrolls when the window is shorter than the form, centred otherwise. Without this the
@@ -32,10 +36,24 @@ struct ConnectView: View {
                 TextField("Server", text: $form.host, prompt: Text("mumble.example.com"))
                 TextField("Port", value: $form.port, format: .number.grouping(.never))
                 TextField("Username", text: $form.username)
+                    .anchorPreference(key: UsernameBoundsKey.self, value: .bounds) { $0 }
                 SecureField("Password", text: $form.password, prompt: Text("Optional"))
+            }
+            // With several identities: the identity button right of the form's box, level with
+            // the username row.
+            .overlayPreferenceValue(UsernameBoundsKey.self) { anchor in
+                GeometryReader { proxy in
+                    if showsIdentityMenu, let anchor {
+                        let row = proxy[anchor]
+                        // The grey box ends about 10 pt after the field; the button sits just past it.
+                        identityMenu
+                            .position(x: row.maxX + 28, y: row.midY)
+                    }
+                }
             }
             .formStyle(.grouped)
             .frame(maxWidth: 380)
+            .task { await identities.refresh() }
             .scrollDisabled(true)
             .fixedSize(horizontal: false, vertical: true)
 
@@ -60,9 +78,41 @@ struct ConnectView: View {
         }
     }
 
+    /// Picks the identity (client certificate) to connect with.
+    private var identityMenu: some View {
+        Menu {
+            Picker("Identity", selection: Binding {
+                form.identityID ?? identities.defaultID
+            } set: { form.identityID = $0 }) {
+                ForEach(identities.entries) { entry in
+                    Text(entry.id == identities.defaultID ? "\(entry.name) (Default)" : entry.name)
+                        .tag(Optional(entry.id))
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            SettingsLink { Text("Manage Identities…") }
+        } label: {
+            Image(systemName: "person.crop.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Identity: \(identities.name(of: form.identityID) ?? "none")")
+        .accessibilityLabel("Identity")
+    }
+
     private var favoriteToggle: some View {
         FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
             .font(.title3)
             .disabled(!form.isValid)
+    }
+}
+
+/// Where the username row is, for placing the identity button beside the form.
+private struct UsernameBoundsKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }

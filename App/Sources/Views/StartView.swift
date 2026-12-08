@@ -116,6 +116,7 @@ private struct ServerSidebar: View {
             form.username = server.username
             form.password = ""
         }
+        form.identityID = server.identityID
         if connect { onConnect() }
     }
 }

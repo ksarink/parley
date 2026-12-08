@@ -155,6 +155,7 @@ struct MenuBarMenu: View {
         form.host = server.host
         form.port = server.port
         form.username = server.username
+        form.identityID = server.identityID
         form.save()
         Task { await appModel.connect(form) }
         showWindow()

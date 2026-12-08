@@ -84,7 +84,7 @@ final class AppModel {
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
-    let certificates = CertificateModel(store: IdentityStore())
+    let identities = IdentitiesModel()
     let accessTokens = AccessTokenStore()
     @ObservationIgnored private let chatNotifier = ChatNotifier()
     let localUsers = LocalUserSettings()
@@ -94,7 +94,8 @@ final class AppModel {
     var microphoneLevel: Float { audio?.capture.level ?? -100 }
 
     @ObservationIgnored let trustStore = TrustOnFirstUseStore()
-    @ObservationIgnored private let identityStore = IdentityStore()
+    /// The identity used for the current connection (remembered with the server).
+    @ObservationIgnored private var lastIdentityID: UUID?
     /// One audio engine for the app; the active connection uses it.
     @ObservationIgnored private let audio = try? AudioEngine()
     @ObservationIgnored private var pushToTalk: PushToTalkMonitor?
@@ -169,12 +170,15 @@ final class AppModel {
 
         let identity: ClientIdentity?
         do {
-            identity = try await loadIdentity(commonName: form.username)
+            let (info, loaded) = try await identities.loadOrCreate(form.identityID, fallbackName: form.username)
+            identity = loaded
+            lastIdentityID = info.id
             identityError = nil
         } catch {
             // Connecting without a certificate still works, but the user cannot register.
             identityError = "Client certificate unavailable: \(error)"
             identity = nil
+            lastIdentityID = nil
         }
 
         let configuration = SessionConfiguration(
@@ -273,7 +277,8 @@ final class AppModel {
             chatNotifier.requestPermissionIfNeeded()
             if let configuration = lastConfiguration {
                 servers.recordConnection(to: SavedServer(
-                    host: configuration.address.host, port: configuration.address.port, username: configuration.username
+                    host: configuration.address.host, port: configuration.address.port,
+                    username: configuration.username, identityID: lastIdentityID
                 ))
             }
         case .disconnected(let reason):
@@ -315,14 +320,6 @@ final class AppModel {
         trustStore.trust(certificate)
         await connect(form)
     }
-
-    private func loadIdentity(commonName: String) async throws -> ClientIdentity {
-        let store = identityStore
-        // RSA key generation and keychain access are slow-ish; keep them off the main thread.
-        return try await Task.detached(priority: .userInitiated) {
-            try store.loadOrCreate(commonName: commonName)
-        }.value
-    }
 }
 
 struct ReconnectStatus: Equatable {
@@ -353,6 +350,8 @@ struct ConnectForm: Codable, Equatable {
     var port: UInt16 = ServerAddress.defaultPort
     var username = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
     var password = ""
+    /// Which identity to connect with; nil means the default one.
+    var identityID: UUID?
 
     var isValid: Bool {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && !username.trimmingCharacters(in: .whitespaces).isEmpty
