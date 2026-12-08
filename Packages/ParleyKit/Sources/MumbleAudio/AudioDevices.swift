@@ -30,10 +30,11 @@ public enum AudioDevices {
         }
     }
 
-    /// All devices with at least one stream in that direction, by name.
+    /// All devices with at least one channel in that direction, by name. Leaves out the private
+    /// helper devices macOS creates while audio runs (e.g. for echo cancellation).
     public static func devices(_ direction: Direction) -> [AudioDevice] {
         allDeviceIDs()
-            .filter { hasStreams($0, direction) }
+            .filter { channelCount($0, direction) > 0 && !isPrivateAggregate($0) }
             .compactMap(device)
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -89,7 +90,7 @@ public enum AudioDevices {
     private static let observedDataSources = Mutex<Set<AudioDeviceID>>([])
 
     private static func observeDataSources(_ handler: @escaping @Sendable () -> Void) {
-        for id in allDeviceIDs() where hasStreams(id, .output) {
+        for id in allDeviceIDs() where channelCount(id, .output) > 0 {
             var address = address(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
             guard AudioObjectHasProperty(id, &address),
                   observedDataSources.withLock({ $0.insert(id).inserted }) else { continue }
@@ -125,10 +126,28 @@ public enum AudioDevices {
         return ids
     }
 
-    private static func hasStreams(_ id: AudioDeviceID, _ direction: Direction) -> Bool {
-        var address = address(kAudioDevicePropertyStreams, scope: direction.scope)
+    /// Channels in that direction, from the device's stream configuration.
+    private static func channelCount(_ id: AudioDeviceID, _ direction: Direction) -> Int {
+        var address = address(kAudioDevicePropertyStreamConfiguration, scope: direction.scope)
         var size: UInt32 = 0
-        return AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr && size > 0
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        let list = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, list) == noErr else { return 0 }
+        return UnsafeMutableAudioBufferListPointer(list).reduce(0) { $0 + Int($1.mNumberChannels) }
+    }
+
+    /// Aggregate devices that apps create for themselves (`CADefaultDeviceAggregate-…`,
+    /// `VPAUAggregateAudioDevice-…`). They come and go with the audio engine.
+    private static func isPrivateAggregate(_ id: AudioDeviceID) -> Bool {
+        guard uint32(id, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeAggregate else { return false }
+        var address = address(kAudioAggregateDevicePropertyComposition)
+        var composition: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFDictionary>?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &composition) == noErr,
+              let dictionary = composition?.takeRetainedValue() as? [String: Any] else { return false }
+        return (dictionary[kAudioAggregateDeviceIsPrivateKey] as? Int ?? 0) != 0
     }
 
     private static func uint32(
