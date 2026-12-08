@@ -228,6 +228,11 @@ Each milestone ends with something runnable and tested.
 
 ### M5 — Robustness (1–1.5 weeks)
 - Reconnect with backoff; sleep/wake; Wi-Fi ↔ Ethernet switching (`NWPathMonitor`)
+  - Must respect server autoban: by default **every** connection (also successful ones) counts,
+    and >10 connections from one IP within 120 s → 5 min ban (`murmur/Meta.cpp` `banCheck`).
+    Cap reconnects well below that (e.g. backoff 2 s → 60 s, max ~6 attempts per 2 min).
+  - A banned client just sees the socket close without a Reject message; when that happens
+    right after connecting, mention a possible temporary ban in the error.
 - Device hot-plug, default-device following, AirPods handling
 - Long-run soak test (8 h connected, talking), Instruments: leaks, allocations on audio thread, Thread Sanitizer runs
 - Fuzzing pass on all parsers
