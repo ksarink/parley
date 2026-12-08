@@ -69,6 +69,9 @@ final class AppModel {
     static let outputVolumeRange: ClosedRange<Double> = 0...200
     static let microphoneVolumeRange: ClosedRange<Float> = -12...18
 
+    /// Favorite and recent servers for the start screen.
+    let servers = ServerList()
+
     @ObservationIgnored let trustStore = TrustOnFirstUseStore()
     @ObservationIgnored private let identityStore = IdentityStore()
     /// One audio engine for the app; the active connection uses it.
@@ -84,6 +87,11 @@ final class AppModel {
     private static let log = Logger(subsystem: "Parley", category: "Session")
 
     init() {
+        // Before the server list existed only the last form was kept; start the list with it.
+        let lastForm = ConnectForm.load()
+        if servers.favorites.isEmpty, servers.recents.isEmpty, lastForm.isValid {
+            servers.recordConnection(to: SavedServer(lastForm))
+        }
         audio?.capture.volume = microphoneVolume
         audio?.inputDeviceUID = microphoneID
         audio?.outputDeviceUID = outputID
@@ -181,6 +189,11 @@ final class AppModel {
         case .connected:
             if reconnect != nil { Self.log.notice("Reconnected") }
             reconnect = nil
+            if let configuration = lastConfiguration {
+                servers.recordConnection(to: SavedServer(
+                    host: configuration.address.host, port: configuration.address.port, username: configuration.username
+                ))
+            }
         case .disconnected(let reason):
             scheduleReconnect(after: reason, from: connection)
         default:

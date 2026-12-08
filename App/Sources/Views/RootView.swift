@@ -13,7 +13,7 @@ struct RootView: View {
                connection.state.isActive || connection.state == .idle || appModel.reconnect != nil {
                 ServerView(connection: connection)
             } else {
-                ConnectView(form: $form, error: disconnectMessage) {
+                StartView(form: $form, error: disconnectMessage) {
                     form.save()
                     Task { await appModel.connect(form) }
                 }

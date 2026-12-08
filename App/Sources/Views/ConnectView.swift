@@ -4,9 +4,24 @@ import SwiftUI
 struct ConnectView: View {
     @Binding var form: ConnectForm
     let error: String?
+    let isFavorite: Bool
+    let onToggleFavorite: () -> Void
     let onConnect: () -> Void
 
     var body: some View {
+        // Scrolls when the window is shorter than the form, centred otherwise. Without this the
+        // form's height would stretch the whole split view past the window edges.
+        GeometryReader { geometry in
+            ScrollView {
+                content
+                    .padding(32)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 20) {
             Image(systemName: "waveform.circle.fill")
                 .font(.system(size: 48))
@@ -31,12 +46,15 @@ struct ConnectView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Button("Connect", action: onConnect)
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.large)
-                .disabled(!form.isValid)
+            HStack(spacing: 12) {
+                FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
+                    .font(.title3)
+                    .disabled(!form.isValid)
+                Button("Connect", action: onConnect)
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+                    .disabled(!form.isValid)
+            }
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

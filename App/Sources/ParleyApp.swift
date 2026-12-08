@@ -11,6 +11,7 @@ struct ParleyApp: App {
                 .environment(appModel)
                 .frame(minWidth: 640, minHeight: 420)
         }
+        .defaultSize(width: 900, height: 600)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .help) {
