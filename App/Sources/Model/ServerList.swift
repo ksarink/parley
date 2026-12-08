@@ -91,3 +91,55 @@ final class ServerList {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([SavedServer].self, from: $0) } ?? []
     }
 }
+
+/// Live ping and user count for the servers on the start screen, refreshed while it is shown.
+@MainActor @Observable
+final class ServerStatusMonitor {
+    enum Status: Equatable {
+        case reachable(ServerPingResult)
+        /// No answer: the server is down, or UDP is blocked on the way.
+        case unreachable
+    }
+
+    /// Keyed by `key(_:)`; missing until the first ping finished.
+    private(set) var statuses: [ServerAddress: Status] = [:]
+    @ObservationIgnored private var misses: [ServerAddress: Int] = [:]
+
+    static let interval: Duration = .seconds(10)
+
+    func status(of server: SavedServer) -> Status? {
+        statuses[Self.key(ServerAddress(host: server.host, port: server.port))]
+    }
+
+    /// Pings the servers now and every `interval` until the task is cancelled.
+    func run(for servers: [SavedServer]) async {
+        let addresses = Set(servers.map { Self.key(ServerAddress(host: $0.host, port: $0.port)) })
+        while !Task.isCancelled {
+            await withTaskGroup(of: (ServerAddress, ServerPingResult?).self) { group in
+                for address in addresses {
+                    group.addTask { (address, await ServerPing.ping(address)) }
+                }
+                for await (address, result) in group where !Task.isCancelled {
+                    record(result, for: address)
+                }
+            }
+            try? await Task.sleep(for: Self.interval)
+        }
+    }
+
+    private func record(_ result: ServerPingResult?, for address: ServerAddress) {
+        if let result {
+            misses[address] = 0
+            statuses[address] = .reachable(result)
+            return
+        }
+        // One lost datagram shouldn't flip a known server to unreachable.
+        let missed = (misses[address] ?? 0) + 1
+        misses[address] = missed
+        if missed >= 2 || statuses[address] == nil { statuses[address] = .unreachable }
+    }
+
+    private static func key(_ address: ServerAddress) -> ServerAddress {
+        ServerAddress(host: address.host.lowercased(), port: address.port)
+    }
+}

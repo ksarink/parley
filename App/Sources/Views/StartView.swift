@@ -55,19 +55,27 @@ private struct ServerSidebar: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(servers.favorites) { server in
-                    ServerRow(server: server, isFavorite: true) { servers.toggleFavorite(server) }
+                    ServerRow(server: server, isFavorite: true, status: appModel.serverStatus.status(of: server)) {
+                        servers.toggleFavorite(server)
+                    }
                 }
                 .onMove { servers.moveFavorites(from: $0, to: $1) }
             }
             if !servers.recents.isEmpty {
                 Section("Recent") {
                     ForEach(servers.recents) { server in
-                        ServerRow(server: server, isFavorite: false) { servers.toggleFavorite(server) }
+                        ServerRow(server: server, isFavorite: false, status: appModel.serverStatus.status(of: server)) {
+                            servers.toggleFavorite(server)
+                        }
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        // Restarts (and pings at once) whenever the list changes.
+        .task(id: servers.favorites + servers.recents) {
+            await appModel.serverStatus.run(for: servers.favorites + servers.recents)
+        }
         .contextMenu(forSelectionType: SavedServer.ID.self) { ids in
             if let server = server(ids) {
                 Button("Connect") { select(server, connect: true) }
@@ -115,6 +123,7 @@ private struct ServerSidebar: View {
 private struct ServerRow: View {
     let server: SavedServer
     let isFavorite: Bool
+    let status: ServerStatusMonitor.Status?
     let onToggleFavorite: () -> Void
 
     var body: some View {
@@ -145,6 +154,7 @@ private struct ServerRow: View {
                 }
             }
             Spacer(minLength: 4)
+            if let status { ServerStatusView(status: status) }
             FavoriteToggle(isFavorite: isFavorite, action: onToggleFavorite)
         }
         .padding(.vertical, 2)
@@ -174,5 +184,34 @@ struct FavoriteToggle: View {
         .buttonStyle(.borderless)
         .help(isFavorite ? "Remove from Favorites" : "Add to Favorites")
         .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
+    }
+}
+
+/// Users and ping time from the server's UDP ping, or a hint that it didn't answer.
+private struct ServerStatusView: View {
+    let status: ServerStatusMonitor.Status
+
+    var body: some View {
+        switch status {
+        case .reachable(let result):
+            let milliseconds = Int((result.latency / .milliseconds(1)).rounded())
+            VStack(alignment: .trailing, spacing: 1) {
+                Label("\(result.users)", systemImage: "person.fill")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(result.users > 0 ? .primary : .secondary)
+                Text("\(milliseconds) ms")
+                    .foregroundStyle(milliseconds < 100 ? Color.secondary : milliseconds < 250 ? .orange : .red)
+            }
+            .font(.caption)
+            .monospacedDigit()
+            .fixedSize()
+            .help("Mumble \(result.version.description) · \(result.users) of \(result.maxUsers) users · ping \(milliseconds) ms")
+        case .unreachable:
+            Image(systemName: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("No answer to ping: the server may be offline, or UDP is blocked on the way.")
+                .accessibilityLabel("No answer")
+        }
     }
 }

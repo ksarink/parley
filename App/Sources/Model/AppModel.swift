@@ -71,6 +71,7 @@ final class AppModel {
 
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
+    let serverStatus = ServerStatusMonitor()
     let localUsers = LocalUserSettings()
     /// Record-then-play check of your own voice; `nil` without audio.
     let microphoneTest: MicrophoneTest?
