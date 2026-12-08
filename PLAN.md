@@ -39,8 +39,13 @@ Reference sources (local):
   redraw, so drops get lost; probably needs an AppKit outline view or List's own `onMove`
 - Whisper/shout targets (VoiceTarget) — v1.1 candidate
 - Channel listeners — v1.1 candidate
-- CELT / Speex codecs (Opus only; very old servers unsupported)
-- Image/file sending, rich text editing, recording
+- CELT / Speex codecs, deliberately: Opus only, like desktop Mumble 1.5 and later, which
+  (reportedly) dropped CELT. Old codecs only matter when a client from before 1.2.4 (2013)
+  without Opus joins: the server then asks everyone to switch to CELT, which only clients up
+  to 1.4 follow. CELT 0.7.1 is an unmaintained experimental codec (licence fine: BSD, Xiph)
+  that would decode audio from strangers; not worth it. Parley shows a warning when the
+  server switches away from Opus; admins can prevent it with `opusthreshold=0`
+- File sending, recording (rich text and images in chat are done)
 - iOS/iPadOS (architecture keeps it possible: core package is platform-agnostic)
 
 ### Compatibility target

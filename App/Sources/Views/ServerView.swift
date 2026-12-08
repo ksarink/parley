@@ -15,11 +15,20 @@ struct ServerView: View {
             ChatView(connection: connection)
         }
         .safeAreaInset(edge: .bottom) {
-            if let problem = connection.audioProblem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                            .padding(8)
-                    .background(.yellow.opacity(0.2))
+            VStack(spacing: 0) {
+                if let problem = connection.audioProblem {
+                    warning(problem)
+                }
+                if !connection.serverInfo.usesOpus {
+                    warning("""
+                        Someone joined with a very old Mumble client (before 2013) without Opus. \
+                        You may not hear some people until they leave.
+                        """)
+                    .help("""
+                        The server switched to the old CELT codec, which Parley and Mumble 1.5 and \
+                        later can't play. Server admins can prevent this with opusthreshold=0.
+                        """)
+                }
             }
         }
         // The window keeps its title (Window menu, Mission Control), but the toolbar shows a
@@ -49,6 +58,14 @@ struct ServerView: View {
         } message: {
             Text(connection.notice ?? "")
         }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(.yellow.opacity(0.2))
     }
 
     private var title: String {
@@ -81,7 +98,6 @@ struct ServerView: View {
                 ServerInfoView(connection: connection)
             }
             // The item is stretched (see MainWindowController); the title stays left.
-            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .hidingSharedBackground()

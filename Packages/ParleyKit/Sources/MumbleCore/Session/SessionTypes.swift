@@ -139,6 +139,10 @@ public struct ServerInfo: Sendable, Equatable {
     public var imageMessageLength: UInt32?
     /// Negotiated TLS version and cipher suite, e.g. "TLS 1.3, TLS_AES_256_GCM_SHA384".
     public var tls: String = ""
+    /// Whether the server lets everyone use Opus. False when someone connected with a client
+    /// from before 2013 without Opus: other clients may then send old CELT audio, which
+    /// Parley (like desktop Mumble 1.5+) can't play.
+    public var usesOpus = true
 
     public init() {}
 }

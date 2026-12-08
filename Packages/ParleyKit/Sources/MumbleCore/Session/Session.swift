@@ -282,7 +282,15 @@ public actor Session {
             case .permissionQuery, .acl, .userStats:
                 return try handleAdministration(type, frame.payload)
 
-            case .codecVersion, .suggestConfig, .banList,
+            case .codecVersion:
+                let message = try MumbleProto_CodecVersion(serializedBytes: frame.payload)
+                if message.opus != serverInfo.usesOpus {
+                    serverInfo.usesOpus = message.opus
+                    Self.log.notice("Server switched codec: Opus \(message.opus ? "on" : "off", privacy: .public)")
+                    emit(.serverInfo(serverInfo))
+                }
+
+            case .suggestConfig, .banList,
                  .queryUsers, .contextAction, .contextActionModify, .userList, .voiceTarget, .requestBlob,
                  .pluginDataTransmission, .authenticate:
                 break // Not needed yet.
