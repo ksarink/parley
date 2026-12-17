@@ -165,7 +165,7 @@ struct IdentitiesTab: View {
 
     private func row(_ entry: IdentitiesModel.Entry) -> some View {
         HStack(spacing: 10) {
-            IdentityAvatar(identityID: entry.id)
+            IdentityAvatar(identityID: entry.id, name: entry.name)
             details(entry)
         }
     }

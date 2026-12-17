@@ -1,16 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// An identity's avatar in Settings › Identities; clicking it changes or removes the picture.
+/// An identity's avatar in Settings › Identities; clicking it changes or removes the picture,
+/// resting the mouse on it shows it large (as in the channel tree).
 /// The avatar belongs to the identity: Parley sends it to every server you join with it.
 struct IdentityAvatar: View {
     let identityID: UUID
+    let name: String
     @Environment(AppModel.self) private var appModel
     @State private var errorMessage: String?
 
     private var image: NSImage? { appModel.avatars.avatar(for: identityID).flatMap(NSImage.init(data:)) }
 
     var body: some View {
+        if let image {
+            menu.modifier(AvatarHoverPreview(image: image, name: name))
+        } else {
+            menu.help("Set an avatar for this identity")
+        }
+    }
+
+    private var menu: some View {
         Menu {
             Button(image == nil ? "Choose Avatar…" : "Change Avatar…") {
                 // After the menu has closed, or the panel appears behind it.
@@ -33,7 +43,6 @@ struct IdentityAvatar: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(image == nil ? "Set an avatar for this identity" : "Change or remove this identity's avatar")
         .alert("Avatar", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
             Button("OK") {}
         } message: {
