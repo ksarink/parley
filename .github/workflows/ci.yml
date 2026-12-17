@@ -16,11 +16,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Toolchain
-        run: xcodebuild -version && swift --version
+        run: |
+          xcodebuild -version && swift --version
+          echo "XCODE_BUILD=$(xcodebuild -version | awk '/Build version/ { print $3 }')" >> "$GITHUB_ENV"
+
+      # Compiled dependencies (swift-crypto's BoringSSL above all), so they aren't compiled again
+      # on every run. Only an exact match is restored: updating a dependency (Package.resolved),
+      # its declaration (Package.swift) or Xcode makes a new key, and so a build from scratch.
+      # Our own code is always recompiled (the checkout makes its files newer than the cache).
+      # Releases don't use this cache: they are built from scratch.
+      - name: Dependency cache
+        uses: actions/cache@v6
+        with:
+          key: deps-${{ runner.os }}-${{ runner.arch }}-xcode-${{ env.XCODE_BUILD }}-${{ hashFiles('Packages/ParleyKit/Package.resolved', 'Packages/ParleyKit/Package.swift') }}
+          path: |
+            Packages/ParleyKit/.build
+            build/ci
+            !build/ci/Logs
+            !build/ci/Index.noindex
 
       - name: Package tests
         working-directory: Packages/ParleyKit
-        run: swift test
+        run: swift test --only-use-versions-from-resolved-file
 
       - name: Lint
         run: |
@@ -32,4 +49,5 @@ jobs:
           brew install xcodegen
           xcodegen generate
           xcodebuild -project Parley.xcodeproj -scheme Parley -configuration Debug \
-            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+            -destination 'platform=macOS' -derivedDataPath build/ci -onlyUsePackageVersionsFromResolvedFile \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO build

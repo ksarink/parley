@@ -43,7 +43,7 @@ jobs:
 
       - name: Package tests
         working-directory: Packages/ParleyKit
-        run: swift test
+        run: swift test --only-use-versions-from-resolved-file
 
       - name: Lint
         run: swiftlint lint --strict

@@ -7,6 +7,12 @@ options:
     macOS: "15.0"
   createIntermediateGroups: true
   developmentLanguage: en
+  # The app uses the dependency versions pinned in Packages/ParleyKit/Package.resolved, the
+  # only lock file: the generated project has none of its own, and Xcode would otherwise pick
+  # the newest versions Package.swift allows.
+  postGenCommand: >-
+    mkdir -p Parley.xcodeproj/project.xcworkspace/xcshareddata/swiftpm &&
+    cp Packages/ParleyKit/Package.resolved Parley.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
 
 settings:
   base:

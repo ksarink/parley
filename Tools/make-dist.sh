@@ -24,7 +24,7 @@ VERSION_SETTINGS=()
 [[ -n "${BUILD_NUMBER:-}" ]] && VERSION_SETTINGS+=("CURRENT_PROJECT_VERSION=$BUILD_NUMBER")
 rm -rf "$BUILD_DIR/Build/Products/Release/Parley.app"
 xcodebuild -project Parley.xcodeproj -scheme Parley -configuration Release \
-    -derivedDataPath "$BUILD_DIR" ARCHS="$ARCHS" ONLY_ACTIVE_ARCH=NO ${VERSION_SETTINGS[@]+"${VERSION_SETTINGS[@]}"} build \
+    -derivedDataPath "$BUILD_DIR" -onlyUsePackageVersionsFromResolvedFile ARCHS="$ARCHS" ONLY_ACTIVE_ARCH=NO ${VERSION_SETTINGS[@]+"${VERSION_SETTINGS[@]}"} build \
     | grep -E "error:|\*\* BUILD" || true
 
 APP="$BUILD_DIR/Build/Products/Release/Parley.app"
