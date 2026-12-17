@@ -31,6 +31,10 @@ let package = Package(
                 .headerSearchPath("silk"),
                 .headerSearchPath("silk/float"),
                 .headerSearchPath("src"),
+                // Always optimised: unoptimised Opus is very slow (and says so with a warning),
+                // which also slows down Debug builds and tests. Upstream code, left unchanged:
+                // its 64-to-32-bit conversions are range-checked by Opus, so that warning is off.
+                .unsafeFlags(["-O2", "-Wno-shorten-64-to-32"]),
             ]
         ),
         /// Swift-callable wrappers for Opus' variadic ctl functions.
