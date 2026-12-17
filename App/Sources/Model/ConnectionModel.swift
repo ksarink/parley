@@ -78,6 +78,9 @@ final class ConnectionModel {
     /// Whether this connection currently owns the shared audio engine.
     /// Whether this connection currently drives the audio engine.
     @ObservationIgnored private(set) var audioAttached = false
+    /// Lets incoming voice through to the mixer while attached. The session closes
+    /// asynchronously after a disconnect, and its last packets must not be queued for playback.
+    @ObservationIgnored private let playbackGate = PlaybackGate()
     @ObservationIgnored private var talkingTask: Task<Void, Never>?
 
     // MARK: Reconnect support
@@ -108,9 +111,10 @@ final class ConnectionModel {
         var configuration = configuration
         if let mixer = audio?.mixer {
             let localGains = localGains
+            let playbackGate = playbackGate
             // Called from the session actor (TCP) and the UDP queue; the mixer is thread-safe.
             configuration.voiceHandler = { packet in
-                guard let sender = packet.senderSession else { return }
+                guard playbackGate.isOpen.load(ordering: .relaxed), let sender = packet.senderSession else { return }
                 let gain = localGains.gain(for: sender)
                 guard gain > 0 else { return } // muted locally: not heard, not shown as talking
                 mixer.receive(
@@ -249,6 +253,8 @@ extension ConnectionModel {
             return
         }
         audioAttached = true
+        audio.mixer.reset() // nothing left over from a previous connection
+        playbackGate.isOpen.store(true, ordering: .relaxed)
         audio.capture.isTransmitting = false
         let voice = session.voice
         let dropped = DropCounter()
@@ -293,6 +299,7 @@ extension ConnectionModel {
     func detachAudio() {
         guard audioAttached, let audio else { return }
         audioAttached = false
+        playbackGate.isOpen.store(false, ordering: .relaxed)
         talkingTask?.cancel()
         talkingTask = nil
         audio.capture.isTransmitting = false
@@ -300,6 +307,9 @@ extension ConnectionModel {
         microphoneTest?.cancel()
         audio.mixer.isDeafened = false
         audio.stop()
+        // The stopped engine no longer plays anything out: drop what was still queued, or it
+        // would be heard on the next server.
+        audio.mixer.reset()
         talking = []
     }
 
@@ -350,4 +360,9 @@ private let audioLog = Logger(subsystem: "Parley", category: "Audio")
 /// Packets the voice transport refused during one transmission (for the log).
 private final class DropCounter: Sendable {
     let count = Atomic<Int>(0)
+}
+
+/// See `ConnectionModel.playbackGate`.
+private final class PlaybackGate: Sendable {
+    let isOpen = Atomic<Bool>(false)
 }

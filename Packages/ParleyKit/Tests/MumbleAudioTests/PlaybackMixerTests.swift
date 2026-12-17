@@ -68,6 +68,25 @@ struct PlaybackMixerTests {
         #expect(mixer.receive(session: 4, frameNumber: 0, opus: packets[0], isTerminator: true))
     }
 
+    @Test func resetDropsHalfPlayedSpeech() throws {
+        let mixer = try PlaybackMixer(maxSpeakers: 2)
+        let packets = try sinePackets(20)
+        send(packets, from: 5, to: mixer)
+        render(mixer, chunks: 5) // speaking, then the engine stops (no more renders)
+        #expect(mixer.talkingSessions() == [5])
+
+        mixer.reset()
+        #expect(mixer.talkingSessions().isEmpty)
+        // The engine starts again for the next server: the old speech must not come back.
+        let levels = render(mixer, chunks: 40)
+        #expect(levels.allSatisfy { $0 == 0 }, "\(levels)")
+        #expect(mixer.talkingSessions().isEmpty)
+
+        // Someone with the same session number on the new server is heard normally.
+        send(Array(packets.prefix(10)), from: 5, to: mixer)
+        #expect(render(mixer, chunks: 30).filter { $0 > 0.1 }.count >= 15)
+    }
+
     @Test func deafenSilencesOutputButKeepsIndicators() throws {
         let mixer = try PlaybackMixer(maxSpeakers: 2)
         mixer.isDeafened = true

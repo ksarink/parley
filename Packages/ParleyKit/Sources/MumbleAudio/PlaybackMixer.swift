@@ -86,6 +86,20 @@ public final class PlaybackMixer: Sendable {
         }
     }
 
+    /// Drops every speaker and all audio queued for them, e.g. when leaving a server: the
+    /// mixer outlives connections, and a stopped engine would otherwise keep half-played
+    /// speech and replay it on the next start. Safe while rendering: packets already queued
+    /// carry a generation that is never handed out again, so the render thread discards them.
+    public func reset() {
+        assignments.withLock { assignments in
+            assignments.streamForSession.removeAll()
+            for stream in streams {
+                stream.generation.store(0, ordering: .releasing)
+                stream.isTalking.store(false, ordering: .relaxed)
+            }
+        }
+    }
+
     /// Sessions whose audio is playing right now.
     public func talkingSessions() -> Set<UInt32> {
         var result = Set<UInt32>()
