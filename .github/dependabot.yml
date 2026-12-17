@@ -1,0 +1,24 @@
+# Dependabot version updates: one grouped pull request per ecosystem per week.
+# The vendored C libraries (Opus, speexdsp) aren't covered; update them by hand with
+# Tools/vendor-c-libs.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: swift
+    directory: /Packages/ParleyKit
+    schedule:
+      interval: weekly
+    groups:
+      swift-packages:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
