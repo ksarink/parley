@@ -9,13 +9,9 @@ struct IdentitiesTab: View {
     @Environment(AppModel.self) private var appModel
     @State private var selection: UUID?
     @State private var naming: IdentityNaming?
-    @State private var exportURL: URL?
-    @State private var exportPassword = ""
-    @State private var isExporting = false
-    @State private var importData: Data?
-    @State private var importPassword = ""
-    @State private var importPasswordWasWrong = false
-    @State private var asksImportPassword = false
+    /// The identities ticked when the export sheet opens; nil while it's closed.
+    @State private var exportPreselection: Set<UUID>?
+    @State private var startsImport = false
     @State private var confirmsDelete = false
     @State private var errorMessage: String?
     @State private var showsServerCertificates = false
@@ -51,7 +47,7 @@ struct IdentitiesTab: View {
                         Button("Move Down") { change { try await identities.move(id, by: 1) } }
                             .disabled(!identities.canMove(id, by: 1))
                     }
-                    Button("Export…") { chooseExportFile() }
+                    Button("Export…") { exportPreselection = [id] }
                     Button("Use by Default") { change { try await identities.setDefault(id) } }
                         .disabled(id == identities.defaultID)
                     if appModel.avatars.avatar(for: id) != nil {
@@ -65,13 +61,11 @@ struct IdentitiesTab: View {
             HStack {
                 Menu {
                     Button("New Identity…") { naming = .new }
-                    Button("Import from File…") { DispatchQueue.main.async { chooseImportFile() } }
+                    Button("Import…") { startsImport = true }
                 } label: {
                     Label("Add", systemImage: "plus")
                 }
                 .fixedSize()
-                Button("Export…") { chooseExportFile() }
-                    .disabled(selected == nil)
                 Button("Use by Default") {
                     if let id = selection { change { try await identities.setDefault(id) } }
                 }
@@ -114,6 +108,22 @@ struct IdentitiesTab: View {
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
+                    Text("Import & Export")
+                    Text("Identities and trusted server certificates, as single files or one zip.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Import…") { startsImport = true }
+                    .help("Import identities (.p12), server certificates (.json) or a Parley backup (.zip)")
+                Button("Export…") { exportPreselection = selection.map { [$0] } ?? [] }
+                    .help("Choose identities and server certificates to export")
+            }
+            .disabled(identities.isWorking)
+
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("Server Certificates")
                     Text("The servers' certificates Parley trusts.")
                         .font(.caption)
@@ -140,8 +150,10 @@ struct IdentitiesTab: View {
                 self.naming = nil
             }
         }
-        .sheet(isPresented: $isExporting) { exportSheet }
-        .sheet(isPresented: $asksImportPassword) { importPasswordSheet }
+        .sheet(isPresented: Binding { exportPreselection != nil } set: { if !$0 { exportPreselection = nil } }) {
+            IdentityExportSheet(preselected: exportPreselection ?? []) { exportPreselection = nil }
+        }
+        .modifier(IdentityImport(isStarted: $startsImport))
         .confirmationDialog("Delete “\(selected?.name ?? "")”?", isPresented: $confirmsDelete) {
             Button("Delete", role: .destructive) {
                 if let id = selection {
@@ -197,115 +209,6 @@ struct IdentitiesTab: View {
                 try await work()
             } catch {
                 errorMessage = "\(error)"
-            }
-        }
-    }
-
-    // MARK: Export
-
-    private var exportSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Export “\(selected?.name ?? "")”").font(.headline)
-            Text("Protect the file with a password, or leave it empty (desktop Mumble's default).")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            SecureField("Password (optional)", text: $exportPassword)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { isExporting = false }
-                    .keyboardShortcut(.cancelAction)
-                Button("Export") {
-                    isExporting = false
-                    export()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 340)
-    }
-
-    /// Where to save first, then the password sheet.
-    private func chooseExportFile() {
-        guard let entry = selected else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pkcs12]
-        panel.nameFieldStringValue = "\(entry.name).p12"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        exportURL = url
-        isExporting = true
-    }
-
-    private func export() {
-        let password = exportPassword
-        exportPassword = ""
-        guard let url = exportURL, let id = selection else { return }
-        exportURL = nil
-        change {
-            let data = try await identities.export(id, password: password)
-            try data.write(to: url, options: .atomic)
-        }
-    }
-
-    // MARK: Import
-
-    private var importPasswordSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Certificate Password").font(.headline)
-            Text(importPasswordWasWrong ? "That password is wrong. Try again." : "This file is protected with a password.")
-                .font(.callout)
-                .foregroundStyle(importPasswordWasWrong ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-            SecureField("Password", text: $importPassword)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) {
-                    asksImportPassword = false
-                    importData = nil
-                    importPassword = ""
-                    importPasswordWasWrong = false
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("Import") {
-                    asksImportPassword = false
-                    importFile(password: importPassword)
-                    importPassword = ""
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 320)
-    }
-
-    private func chooseImportFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pkcs12]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            importData = try Data(contentsOf: url)
-        } catch {
-            errorMessage = "The file could not be read: \(error.localizedDescription)"
-            return
-        }
-        // Desktop Mumble exports without a password by default: try that first.
-        importFile(password: "")
-    }
-
-    private func importFile(password: String) {
-        guard let data = importData else { return }
-        Task {
-            do {
-                try await identities.importFile(data, password: password)
-                importData = nil
-                importPasswordWasWrong = false
-            } catch IdentityError.wrongPassword {
-                importPasswordWasWrong = !password.isEmpty
-                asksImportPassword = true
-            } catch {
-                importData = nil
-                errorMessage = "Import failed: \(error)"
             }
         }
     }

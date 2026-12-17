@@ -90,6 +90,24 @@ public struct IdentityLibrary: Sendable {
         return info
     }
 
+    /// Adds a `.p12` unless an identity with the same certificate is already here; returns nil
+    /// then. `name` (e.g. the backup's file name) replaces the certificate's name if given.
+    public func importPKCS12IfNew(_ data: Data, password: String, name: String? = nil) throws(IdentityError) -> IdentityInfo? {
+        let incoming = try IdentityStore.identity(fromPKCS12: data, password: password)
+        guard let fingerprint = incoming.sha1Fingerprint else { throw .invalidCertificate }
+        for info in try identities() {
+            let existing = (try? store(for: info.id).load()).flatMap { $0 }
+            if existing?.sha1Fingerprint == fingerprint { return nil }
+        }
+        var info = try importPKCS12(data, password: password)
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty {
+            try rename(info.id, to: trimmed)
+            info.name = trimmed
+        }
+        return info
+    }
+
     public func rename(_ id: UUID, to name: String) throws(IdentityError) {
         var index = try loadIndex()
         guard let position = index.identities.firstIndex(where: { $0.id == id }) else { return }

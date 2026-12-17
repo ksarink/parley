@@ -16,10 +16,11 @@ final class IdentitiesModel {
 
     private(set) var entries: [Entry] = []
     private(set) var defaultID: UUID?
-    private(set) var isWorking = false
+    /// Also set by the backup functions (IdentitiesModel+Backup.swift).
+    var isWorking = false
     private(set) var loadError: String?
 
-    @ObservationIgnored private let library: IdentityLibrary
+    @ObservationIgnored let library: IdentityLibrary
 
     init(library: IdentityLibrary = IdentityLibrary()) {
         self.library = library

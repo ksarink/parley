@@ -64,6 +64,12 @@ public struct StoredServerCertificate: Sendable, Hashable, Identifiable {
     public let sha256Fingerprint: String
     public let kind: Kind
 
+    public init(address: String, sha256Fingerprint: String, kind: Kind) {
+        self.address = address
+        self.sha256Fingerprint = sha256Fingerprint
+        self.kind = kind
+    }
+
     public var id: String { "\(kind.rawValue) \(address)" }
     public var formattedFingerprint: String { ServerCertificateInfo.format(fingerprint: sha256Fingerprint) }
 }
@@ -159,6 +165,28 @@ public final class TrustOnFirstUseStore: ServerTrustEvaluating, @unchecked Senda
         case .signedByAuthority: update(systemTrustedKey) { $0[certificate.address] = nil }
         }
         allowedOnce.withLock { $0[certificate.address] = nil }
+    }
+
+    /// Adds certificates from a backup: new servers are added, an existing entry of the same
+    /// kind for a server is replaced. Nothing is removed.
+    @discardableResult
+    public func importCertificates(_ certificates: [StoredServerCertificate]) -> (added: Int, updated: Int) {
+        var added = 0
+        var updated = 0
+        for certificate in certificates {
+            let storeKey = certificate.kind == .trustedByUser ? key : systemTrustedKey
+            let address = certificate.address.lowercased()
+            update(storeKey) { all in
+                switch all[address] {
+                case nil: added += 1
+                case certificate.sha256Fingerprint: return
+                default: updated += 1
+                }
+                all[address] = certificate.sha256Fingerprint
+            }
+            allowedOnce.withLock { $0[address] = nil }
+        }
+        return (added, updated)
     }
 
     private func rememberSystemTrusted(_ certificate: ServerCertificateInfo, entry: String) {
