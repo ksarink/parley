@@ -13,7 +13,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Toolchain
         run: |
@@ -26,7 +26,7 @@ jobs:
       # Our own code is always recompiled (the checkout makes its files newer than the cache).
       # Releases don't use this cache: they are built from scratch.
       - name: Dependency cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: deps-${{ runner.os }}-${{ runner.arch }}-xcode-${{ env.XCODE_BUILD }}-${{ hashFiles('Packages/ParleyKit/Package.resolved', 'Packages/ParleyKit/Package.swift') }}
           path: |

@@ -26,7 +26,7 @@ jobs:
     # Its secrets (signing certificate, tap access) are only given to runs for v* tags.
     environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Toolchain
         run: xcodebuild -version && swift --version
@@ -99,7 +99,7 @@ jobs:
       # Signed SLSA build provenance for the zip: proves it was built by this workflow, from
       # this tag's commit. Verify with: gh attestation verify Parley-<version>.zip --repo ksarink/parley
       - name: Attest build provenance
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ env.ZIP }}
 
