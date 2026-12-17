@@ -2,7 +2,7 @@
 # Vendors the exact C sources Parley needs from upstream release tarballs.
 #
 # Usage: Tools/vendor-c-libs.sh <opus-src-dir> <speexdsp-src-dir>
-#   e.g. opus-1.5.2 (sha256 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1)
+#   e.g. opus-1.6.1 (sha256 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1)
 #        speexdsp-1.2.1 (sha256 8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d)
 #
 # Opus is built as portable float C (no RTCD / SIMD, no DNN features).

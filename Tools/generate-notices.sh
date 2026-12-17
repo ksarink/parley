@@ -35,7 +35,7 @@ section() { # title, source line, licence summary
 	The full text of the Apache License 2.0 appears once, at the end.
 	HEADER
 
-	section "Opus 1.5.2" "https://opus-codec.org" "BSD 3-Clause License"
+	section "Opus 1.6.1" "https://opus-codec.org" "BSD 3-Clause License"
 	cat "$KIT/Sources/COpus/COPYING"
 
 	section "Speex DSP 1.2.1 (jitter buffer)" "https://www.speex.org" "BSD 3-Clause License"

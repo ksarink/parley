@@ -178,7 +178,7 @@ Parley/
 │  ├─ Sources/MumbleProto/        generated swift-protobuf code (committed)
 │  ├─ Sources/MumbleCore/         protocol, model, crypto, transport (no AppKit)
 │  ├─ Sources/MumbleAudio/        engine, codec, jitter, mixer
-│  ├─ Sources/COpus, COpusShim    libopus 1.5.2 (vendored source) + ctl wrappers
+│  ├─ Sources/COpus, COpusShim    libopus 1.6.1 (vendored source) + ctl wrappers
 │  ├─ Sources/CSpeexJitter/       speexdsp 1.2.1 jitter buffer only
 │  └─ Tests/
 ├─ Tools/

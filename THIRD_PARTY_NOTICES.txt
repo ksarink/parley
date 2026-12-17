@@ -5,7 +5,7 @@ The full text of the Apache License 2.0 appears once, at the end.
 
 ================================================================================
 
-Opus 1.5.2
+Opus 1.6.1
 https://opus-codec.org
 BSD 3-Clause License
 
@@ -136,7 +136,7 @@ please contact <license@mumble.info>.
 
 ================================================================================
 
-swift-protobuf 1.42.1
+swift-protobuf 1.44.0
 https://github.com/apple/swift-protobuf
 Apache License 2.0 (full text at the end)
 
@@ -150,7 +150,7 @@ Apache License 2.0 (full text at the end)
 
 ================================================================================
 
-swift-crypto 3.15.1
+swift-crypto 5.4.0
 https://github.com/apple/swift-crypto
 Apache License 2.0 (full text at the end)
 
@@ -199,7 +199,7 @@ This product contains a derivation of various files from SwiftNIO.
 
 ================================================================================
 
-swift-certificates 1.21.2
+swift-certificates 1.23.1
 https://github.com/apple/swift-certificates
 Apache License 2.0 (full text at the end)
 
@@ -294,7 +294,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
 
 ================================================================================
 
-swift-asn1 1.7.6
+swift-asn1 1.8.1
 https://github.com/apple/swift-asn1
 Apache License 2.0 (full text at the end)
 

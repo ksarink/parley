@@ -8,7 +8,7 @@ public enum OpusFormat {
     /// 10 ms — Mumble's frame unit (sequence numbers count these).
     public static let samplesPerFrame = 480
 
-    /// e.g. "libopus 1.5.2"
+    /// e.g. "libopus 1.6.1"
     public static var libraryVersion: String { String(cString: opus_get_version_string()) }
 }
 
