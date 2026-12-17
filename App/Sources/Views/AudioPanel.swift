@@ -31,42 +31,60 @@ struct AudioButton: View {
 }
 
 private struct AudioPanel: View {
-    @Environment(AppModel.self) private var appModel
     @State private var transmitWidth: CGFloat = 0
 
     var body: some View {
-        @Bindable var appModel = appModel
+        AudioControls { transmitWidth = $0 }
+            .padding(16)
+            // At least 340 pt; wider if the transmit modes need it (plus the padding).
+            .frame(width: max(340, transmitWidth + 32))
+    }
+}
+
+/// Transmit mode, microphone and output: the same in the toolbar panel and in Settings › Audio.
+struct AudioControls: View {
+    /// Called with the width the transmit modes need.
+    var onTransmitWidth: (CGFloat) -> Void = { _ in }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Transmit").font(.headline)
-                Picker("Transmit", selection: $appModel.transmitMode) {
-                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                // Never squeezed: the panel grows to fit the three modes.
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { transmitWidth = $0 }
-                if appModel.transmitMode == .pushToTalk {
-                    PushToTalkAccessWarning()
-                }
-            }
+            TransmitSection(onWidth: onTransmitWidth)
             Divider()
-            MicrophoneSection(showsTransmit: false)
+            MicrophoneSection()
             Divider()
             OutputSection()
         }
-        .padding(16)
-        // At least 340 pt; wider if the transmit modes need it (plus the padding).
-        .frame(width: max(340, transmitWidth + 32))
+    }
+}
+
+// MARK: - Transmit
+
+private struct TransmitSection: View {
+    let onWidth: (CGFloat) -> Void
+    @Environment(AppModel.self) private var appModel
+
+    var body: some View {
+        @Bindable var appModel = appModel
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Transmit").font(.headline)
+            Picker("Transmit", selection: $appModel.transmitMode) {
+                ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            // Never squeezed: the panel grows to fit the three modes.
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
+            if appModel.transmitMode == .pushToTalk {
+                PushToTalkAccessWarning()
+            }
+        }
     }
 }
 
 // MARK: - Microphone
 
-struct MicrophoneSection: View {
-    /// The audio panel shows the transmit mode at its top instead.
-    var showsTransmit = true
+private struct MicrophoneSection: View {
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
@@ -83,15 +101,6 @@ struct MicrophoneSection: View {
                 range: Double(AppModel.microphoneVolumeRange.lowerBound)...Double(AppModel.microphoneVolumeRange.upperBound),
                 step: 1, reset: 0, valueText: decibelText
             )
-
-            if showsTransmit {
-                Picker("Transmit", selection: $appModel.transmitMode) {
-                    ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
-                }
-                if appModel.transmitMode == .pushToTalk {
-                    PushToTalkAccessWarning()
-                }
-            }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Level").font(.caption).foregroundStyle(.secondary)

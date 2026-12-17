@@ -23,14 +23,10 @@ private struct AudioSettingsTab: View {
     @State private var previewID = UUID()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            MicrophoneSection()
-            Divider()
-            OutputSection()
-        }
-        .padding(20)
-        .onAppear { appModel.beginAudioPreview(previewID) }
-        .onDisappear { appModel.endAudioPreview(previewID) }
+        AudioControls()
+            .padding(20)
+            .onAppear { appModel.beginAudioPreview(previewID) }
+            .onDisappear { appModel.endAudioPreview(previewID) }
     }
 }
 
