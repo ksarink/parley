@@ -7,7 +7,10 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
 
 permissions:
-  contents: write   # create the release
+  contents: write           # create the release
+  id-token: write           # attestation: the OIDC token Sigstore signs with
+  attestations: write       # attestation: store it with the repository
+  artifact-metadata: write  # attestation: record the artifact
 
 concurrency:
   group: release
@@ -92,6 +95,13 @@ jobs:
           echo "ZIP=$ZIP" >> "$GITHUB_ENV"
           echo "SHA256=$SHA256" >> "$GITHUB_ENV"
           echo "$SHA256  Parley-$VERSION.zip" > "$ZIP.sha256"
+
+      # Signed SLSA build provenance for the zip: proves it was built by this workflow, from
+      # this tag's commit. Verify with: gh attestation verify Parley-<version>.zip --repo ksarink/parley
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.ZIP }}
 
       - name: GitHub release
         env:

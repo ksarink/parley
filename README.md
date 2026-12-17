@@ -96,6 +96,14 @@ as a GitHub release and updates the cask in [ksarink/homebrew-tap](https://githu
 brew install --cask ksarink/tap/parley
 ```
 
+Each release zip carries a signed build-provenance attestation (Sigstore, via `actions/attest`),
+so anyone can check it was built by this repository's release workflow from the tagged commit:
+
+```sh
+gh attestation verify Parley-0.2.0.zip --repo ksarink/parley \
+  --signer-workflow ksarink/parley/.github/workflows/release.yml
+```
+
 Secrets, in the `release` environment (tags `v*` only):
 
 | Secret | What |
