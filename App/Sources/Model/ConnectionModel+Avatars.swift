@@ -37,29 +37,18 @@ extension ConnectionModel {
         syncOwnAvatar()
     }
 
-    /// The identity's avatar decides what the server shows: ours is sent if the server has
-    /// another one (or none), and removed if we removed it. An identity that never had one
-    /// chosen in Parley takes over the server's (a registered user's, set in another client).
+    /// Only the avatar set in Settings for this identity is ever used: a server's avatar for us
+    /// is never taken over. On connect the server gets ours, or, if we have none, its own
+    /// avatar for us is removed.
     private func syncOwnAvatar() {
-        guard state == .connected, let own = ownUser, let identityID else { return }
-        switch avatarStore.choice(for: identityID) {
-        case .image(let stored):
-            guard !sentOwnAvatar else { return }
-            sentOwnAvatar = true
+        guard state == .connected, let own = ownUser, !sentOwnAvatar else { return }
+        sentOwnAvatar = true
+        let session = session
+        if let stored = avatarStore.avatar(for: identityID) {
             guard own.avatarHash != AvatarImage.hash(stored), own.avatar != stored else { return }
-            let session = session
             Task { await session.setOwnAvatar(stored) }
-        case .removed:
-            guard !sentOwnAvatar else { return }
-            sentOwnAvatar = true
-            guard own.hasAvatar else { return }
-            let session = session
+        } else if own.hasAvatar {
             Task { await session.setOwnAvatar(Data()) }
-        case .unset:
-            // Arrives after the fetch; until then there's only the hash.
-            if let avatar = own.avatar, !avatar.isEmpty {
-                try? avatarStore.setAvatar(avatar, for: identityID)
-            }
         }
     }
 

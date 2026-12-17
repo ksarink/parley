@@ -15,43 +15,30 @@ final class AvatarStore {
         self.directory = directory
     }
 
-    /// What the user chose for an identity's avatar.
-    enum Choice: Equatable {
-        case image(Data)
-        /// Removed on purpose: servers that still have one get it removed.
-        case removed
-        /// Never chosen in Parley: the identity takes over what a server has.
-        case unset
-    }
-
-    func choice(for identity: UUID) -> Choice {
-        _ = revision
-        if let data = try? Data(contentsOf: imageURL(for: identity)) { return .image(data) }
-        return FileManager.default.fileExists(atPath: removedURL(for: identity).path) ? .removed : .unset
-    }
-
+    /// The avatar set in Settings for the identity, if any. This is the only source of our
+    /// own avatar: one a server has for us is never taken over.
     func avatar(for identity: UUID?) -> Data? {
-        guard let identity, case .image(let data) = choice(for: identity) else { return nil }
-        return data
+        _ = revision
+        guard let identity else { return nil }
+        return try? Data(contentsOf: imageURL(for: identity))
     }
 
-    /// Sets the identity's avatar, or (nil) remembers that it has none.
+    /// Sets the identity's avatar, or (nil) removes it.
     func setAvatar(_ data: Data?, for identity: UUID) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: imageURL(for: identity), options: .atomic)
-            removeFile(removedURL(for: identity))
         } else {
-            try Data().write(to: removedURL(for: identity), options: .atomic)
             removeFile(imageURL(for: identity))
         }
+        removeFile(legacyRemovedURL(for: identity))
         revision += 1
     }
 
     /// Forgets everything about the identity's avatar (when the identity is deleted).
     func forget(_ identity: UUID) {
         removeFile(imageURL(for: identity))
-        removeFile(removedURL(for: identity))
+        removeFile(legacyRemovedURL(for: identity))
         revision += 1
     }
 
@@ -59,7 +46,9 @@ final class AvatarStore {
         directory.appending(component: "\(identity.uuidString).image")
     }
 
-    private func removedURL(for identity: UUID) -> URL {
+    /// Marker older versions wrote for an avatar removed on purpose; no longer needed, since
+    /// having no avatar now always means the server's is removed.
+    private func legacyRemovedURL(for identity: UUID) -> URL {
         directory.appending(component: "\(identity.uuidString).removed")
     }
 
