@@ -181,7 +181,19 @@ public struct IdentityStore: Sendable {
         return identity
     }
 
-    private static func identity(fromPKCS12 data: Data, password: String) throws(IdentityError) -> ClientIdentity {
+    /// Reads a `.p12` in memory only (nothing is stored).
+    static func identity(fromPKCS12 data: Data, password: String) throws(IdentityError) -> ClientIdentity {
+        do {
+            return try decode(pkcs12: data, passphrase: password)
+        } catch IdentityError.wrongPassword where password.isEmpty {
+            // PKCS#12 can encode an empty password two ways. OpenSSL, and so desktop Mumble (which
+            // exports without a password by default), uses just the terminating NUL; macOS takes
+            // "" as no bytes at all and only accepts such files as "\0".
+            return try decode(pkcs12: data, passphrase: "\u{0}")
+        }
+    }
+
+    private static func decode(pkcs12 data: Data, passphrase password: String) throws(IdentityError) -> ClientIdentity {
         var items: CFArray?
         let options: [CFString: Any] = [kSecImportExportPassphrase: password, kSecImportToMemoryOnly: true]
         let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
