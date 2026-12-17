@@ -79,6 +79,7 @@ struct ServerView: View {
         if let latency = connection.latency {
             parts.append("\(Int(latency / .milliseconds(1))) ms")
         }
+        if connection.isStartingAudio { parts.append("Starting audio…") }
         return parts.joined(separator: " · ")
     }
 

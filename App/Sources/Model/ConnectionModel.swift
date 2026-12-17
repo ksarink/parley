@@ -56,6 +56,8 @@ final class ConnectionModel {
     private(set) var talking: Set<SessionID> = []
     /// Why audio is unavailable or limited, if it is.
     private(set) var audioProblem: String?
+    /// Connected, but the microphone and speakers aren't ready yet (takes about a second).
+    private(set) var isStartingAudio = false
     var transmitMode: TransmitMode { didSet { updateAudio() } }
     /// Record-then-play check of your own voice; `nil` without audio.
     let microphoneTest: MicrophoneTest?
@@ -75,7 +77,6 @@ final class ConnectionModel {
     @ObservationIgnored let session: Session
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private let audio: AudioEngine?
-    /// Whether this connection currently owns the shared audio engine.
     /// Whether this connection currently drives the audio engine.
     @ObservationIgnored private(set) var audioAttached = false
     /// Lets incoming voice through to the mixer while attached. The session closes
@@ -137,7 +138,6 @@ final class ConnectionModel {
             }
         }
         Task { await session.connect() }
-        attachAudio()
     }
 
     func disconnect() {
@@ -179,7 +179,12 @@ final class ConnectionModel {
         switch event {
         case .state(let state):
             self.state = state
-            if state == .connected { wasConnected = true }
+            if state == .connected {
+                wasConnected = true
+                // Not earlier: a refused or failed attempt would switch the microphone on and
+                // lower other apps' audio for nothing, again on every retry.
+                attachAudio()
+            }
             if !state.isActive, state != .idle { detachAudio() }
             updateAudio()
             applyRestoreIfReady()
@@ -248,13 +253,13 @@ extension ConnectionModel {
 
 extension ConnectionModel {
     private func attachAudio() {
+        guard !audioAttached else { return }
         guard let audio else {
             audioProblem = "Audio is unavailable (the Opus codec could not be set up)."
             return
         }
         audioAttached = true
         audio.mixer.reset() // nothing left over from a previous connection
-        playbackGate.isOpen.store(true, ordering: .relaxed)
         audio.capture.isTransmitting = false
         let voice = session.voice
         let dropped = DropCounter()
@@ -269,20 +274,22 @@ extension ConnectionModel {
             }
         }
 
+        isStartingAudio = true
         Task { [weak self] in
+            var problem: String?
             do {
                 try await audio.start()
+                if !audio.hasMicrophone { problem = "No microphone available — you can listen but not talk." }
             } catch {
-                self?.audioProblem = String(describing: error)
-                return
+                problem = String(describing: error)
             }
-            guard let self else { return }
-            if !self.audioAttached {
-                // Disconnected while waiting for the microphone permission prompt.
-                audio.stop()
-                return
-            }
-            self.audioProblem = audio.hasMicrophone ? nil : "No microphone available — you can listen but not talk."
+            // Disconnected meanwhile: `detachAudio` stopped the engine, and by now another
+            // connection may be using it.
+            guard let self, self.audioAttached else { return }
+            self.isStartingAudio = false
+            self.audioProblem = problem
+            // Only now: voice from before the speakers ran would play late.
+            self.playbackGate.isOpen.store(true, ordering: .relaxed)
             self.updateAudio()
         }
 
@@ -299,6 +306,7 @@ extension ConnectionModel {
     func detachAudio() {
         guard audioAttached, let audio else { return }
         audioAttached = false
+        isStartingAudio = false
         playbackGate.isOpen.store(false, ordering: .relaxed)
         talkingTask?.cancel()
         talkingTask = nil
