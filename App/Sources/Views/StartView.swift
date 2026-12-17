@@ -133,6 +133,7 @@ private struct ServerRow: View {
     let status: ServerStatusMonitor.Status?
     let certificate: ServerCertificateDetails?
     let onToggleFavorite: () -> Void
+    @Environment(AppModel.self) private var appModel
     @State private var isHovering = false
     @State private var showsDetails = false
 
@@ -166,7 +167,7 @@ private struct ServerRow: View {
             Spacer(minLength: 4)
             if let status {
                 // Resting the mouse here shows everything about the server, beside the row.
-                ServerStatusView(status: status, certificate: certificate)
+                ServerStatusView(status: status, certificate: certificate, certificateChange: certificateChange)
                     .contentShape(.rect)
                     .onHover(perform: hover)
             }
@@ -174,8 +175,14 @@ private struct ServerRow: View {
         }
         .padding(.vertical, 2)
         .popover(isPresented: $showsDetails, arrowEdge: .trailing) {
-            ServerSummaryView(title: title, status: status, certificate: certificate)
+            ServerSummaryView(title: title, status: status, certificate: certificate, certificateChange: certificateChange)
         }
+    }
+
+    /// Whether connecting would show the changed-certificate warning.
+    private var certificateChange: PreviousServerTrust {
+        guard let certificate else { return .none }
+        return appModel.trustStore.certificateChange(of: certificate, host: server.host, port: server.port)
     }
 
     private var title: String {
@@ -222,24 +229,11 @@ struct FavoriteToggle: View {
     }
 }
 
-/// Whether macOS trusts the server's certificate (e.g. Let's Encrypt) or not (self-signed:
-/// Parley asks before connecting). Checked before connecting.
-/// Whether macOS trusts the server's certificate: ordinary text colour when all is well,
-/// orange when not (e.g. self-signed), so only a problem stands out.
-private struct CertificateBadge: View {
-    let certificate: ServerCertificateDetails
-
-    var body: some View {
-        Image(systemName: certificate.isSystemTrusted ? "checkmark.shield.fill" : "shield.slash")
-            .foregroundStyle(certificate.isSystemTrusted ? Color.primary : .orange)
-            .accessibilityLabel(certificate.isSystemTrusted ? "Trusted certificate" : "Untrusted certificate")
-    }
-}
-
 /// Users and ping time from the server's UDP ping, or a hint that it didn't answer.
 private struct ServerStatusView: View {
     let status: ServerStatusMonitor.Status
     let certificate: ServerCertificateDetails?
+    let certificateChange: PreviousServerTrust
 
     var body: some View {
         switch status {
@@ -247,7 +241,9 @@ private struct ServerStatusView: View {
             let milliseconds = Int((result.latency / .milliseconds(1)).rounded())
             VStack(alignment: .trailing, spacing: 1) {
                 HStack(spacing: 4) {
-                    if let certificate { CertificateBadge(certificate: certificate) }
+                    if let certificate {
+                        CertificateBadge(isSystemTrusted: certificate.isSystemTrusted, isChanged: certificateChange.isChange)
+                    }
                     Label("\(result.users)", systemImage: "person.fill")
                         .labelStyle(.titleAndIcon)
                         .foregroundStyle(result.users > 0 ? .primary : .secondary)

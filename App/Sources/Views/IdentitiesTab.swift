@@ -18,6 +18,7 @@ struct IdentitiesTab: View {
     @State private var asksImportPassword = false
     @State private var confirmsDelete = false
     @State private var errorMessage: String?
+    @State private var showsServerCertificates = false
 
     private var identities: IdentitiesModel { appModel.identities }
     private var selected: IdentitiesModel.Entry? { identities.entries.first { $0.id == selection } }
@@ -109,8 +110,21 @@ struct IdentitiesTab: View {
             if let error = identities.loadError {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption)
             }
+
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Server Certificates")
+                    Text("The servers' certificates Parley trusts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Server Certificates…") { showsServerCertificates = true }
+            }
         }
         .padding(20)
+        .sheet(isPresented: $showsServerCertificates) { ServerCertificatesSheet() }
         .task {
             await identities.refresh()
             if selection == nil { selection = identities.defaultID }

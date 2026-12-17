@@ -178,6 +178,8 @@ struct ServerSummaryView: View {
     let title: String
     let status: ServerStatusMonitor.Status?
     let certificate: ServerCertificateDetails?
+    /// What was trusted before, if the certificate replaced it (see `CertificateBadge`).
+    var certificateChange: PreviousServerTrust = .none
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -199,7 +201,7 @@ struct ServerSummaryView: View {
                     InfoRow("Status", "Checking…")
                 }
                 if let certificate {
-                    CertificateRows(certificate: certificate)
+                    CertificateRows(certificate: certificate, change: certificateChange)
                 }
             }
         }
@@ -216,6 +218,7 @@ struct ServerSummaryView: View {
 /// macOS trusts it, and its fingerprint (to compare with what the server admin sees).
 private struct CertificateRows: View {
     let certificate: ServerCertificateDetails
+    var change: PreviousServerTrust = .none
 
     var body: some View {
         InfoSection("Certificate")
@@ -234,12 +237,30 @@ private struct CertificateRows: View {
             }
         }
         InfoRow("Trust", trust)
+        if let changeNote {
+            GridRow {
+                Text("Changed").foregroundStyle(.red).gridColumnAlignment(.trailing)
+                Label(changeNote, systemImage: "exclamationmark.shield.fill")
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
         GridRow {
             Text("SHA-256").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
             Text(certificate.fingerprint)
                 .font(.caption.monospaced())
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 300, alignment: .leading)
+        }
+    }
+
+    private var changeNote: String? {
+        switch change {
+        case .none: nil
+        case .userTrusted:
+            "You trusted a different certificate for this server before. Parley warns before connecting."
+        case .systemTrusted:
+            "This server had a certificate signed by a trusted authority before. Parley warns before connecting."
         }
     }
 

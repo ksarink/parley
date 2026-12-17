@@ -329,6 +329,12 @@ final class AppModel {
         trustStore.trust(certificate)
         await connect(form)
     }
+
+    /// Accepts the server certificate for one connection, without saving it, and connects.
+    func allowOnceAndReconnect(_ certificate: ServerCertificateInfo, form: ConnectForm) async {
+        trustStore.allowOnce(certificate)
+        await connect(form)
+    }
 }
 
 struct ReconnectStatus: Equatable {
