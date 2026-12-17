@@ -10,10 +10,10 @@ let package = Package(
         .library(name: "MumbleRichText", targets: ["MumbleRichText"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.42.1"),
-        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.10.0"),
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.15.0"),
-        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.4.0"),
+        .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.44.0"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.23.1"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.8.1"),
     ],
     targets: [
         // MARK: C libraries (vendored by Tools/vendor-c-libs.sh)
@@ -63,7 +63,7 @@ let package = Package(
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "SwiftASN1", package: "swift-asn1"),
-                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
                 .product(name: "Crypto", package: "swift-crypto"),
             ]
         ),
