@@ -13,6 +13,12 @@ struct StartView: View {
         NavigationSplitView {
             ServerSidebar(form: $form, onConnect: onConnect)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+                .toolbar {
+                    // In the sidebar's part of the toolbar, next to the button that hides it.
+                    ToolbarItem {
+                        PublicServersButton(form: $form, onConnect: onConnect)
+                    }
+                }
         } detail: {
             ConnectView(
                 form: $form, error: error,
@@ -144,7 +150,7 @@ private struct ServerRow: View {
             ViewThatFits(in: .horizontal) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 0) {
-                        Text(server.host)
+                        Text(displayName)
                         if let port {
                             Text(verbatim: ":\(port)").monospacedDigit().foregroundStyle(.tertiary)
                         }
@@ -153,7 +159,7 @@ private struct ServerRow: View {
                     username
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(server.host).lineLimit(1).truncationMode(.middle)
+                    Text(displayName).lineLimit(1).truncationMode(server.name == nil ? .middle : .tail)
                     HStack(spacing: 4) {
                         username
                         if let port {
@@ -206,6 +212,9 @@ private struct ServerRow: View {
     private var port: UInt16? {
         server.port == ServerAddress.defaultPort ? nil : server.port
     }
+
+    /// Its name in the public server list, otherwise the host. The details always show the host.
+    private var displayName: String { server.name ?? server.host }
 
     private var username: some View {
         Text(server.username).font(.caption).foregroundStyle(.secondary).lineLimit(1)

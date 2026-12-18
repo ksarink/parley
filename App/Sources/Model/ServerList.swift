@@ -10,15 +10,18 @@ struct SavedServer: Codable, Hashable, Identifiable {
     var username: String
     /// Identity used last time; nil means the default one.
     var identityID: UUID?
+    /// Name from the public server list, for servers found there.
+    var name: String?
 
     /// Same server and name, regardless of how the host was capitalised.
     var id: String { "\(username)@\(host.lowercased()):\(port)" }
 
-    init(host: String, port: UInt16, username: String, identityID: UUID? = nil) {
+    init(host: String, port: UInt16, username: String, identityID: UUID? = nil, name: String? = nil) {
         self.host = host.trimmingCharacters(in: .whitespaces)
         self.port = port
         self.username = username.trimmingCharacters(in: .whitespaces)
         self.identityID = identityID
+        self.name = name
     }
 
     init(_ form: ConnectForm) {
@@ -36,6 +39,8 @@ final class ServerList {
     /// Every successful connection, newest first, including favorites.
     private var history: [SavedServer] = []
     private let defaults: UserDefaults
+    /// Finds a server's name in the public server list.
+    @ObservationIgnored var publicName: (ServerAddress) -> String? = { _ in nil }
 
     static let maxRecents = 10
     private static let favoritesKey = "FavoriteServers"
@@ -55,7 +60,7 @@ final class ServerList {
         if isFavorite(server) {
             favorites.removeAll { $0.id == server.id }
         } else {
-            favorites.append(server)
+            favorites.append(named(server))
         }
         save()
     }
@@ -77,6 +82,7 @@ final class ServerList {
 
     /// Called once a connection succeeded.
     func recordConnection(to server: SavedServer) {
+        let server = named(server)
         history.removeAll { $0.id == server.id }
         history.insert(server, at: 0)
         // A favorite remembers the identity used last, too.
@@ -84,6 +90,15 @@ final class ServerList {
         // Keep enough that favorites don't push real recents out.
         history = Array(history.prefix(Self.maxRecents + favorites.count))
         save()
+    }
+
+    /// The server with the name it was saved under before, or its public one.
+    private func named(_ server: SavedServer) -> SavedServer {
+        var server = server
+        server.name = server.name
+            ?? (favorites + history).first { $0.id == server.id }?.name
+            ?? publicName(ServerAddress(host: server.host, port: server.port))
+        return server
     }
 
     private func save() {

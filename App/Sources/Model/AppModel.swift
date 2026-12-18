@@ -85,6 +85,7 @@ final class AppModel {
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
     let serverStatus = ServerStatusMonitor()
+    let publicServers = PublicServers()
     let identities = IdentitiesModel()
     let avatars = AvatarStore()
     let accessTokens = AccessTokenStore()
@@ -118,6 +119,7 @@ final class AppModel {
 
     init() {
         microphoneTest = audio.map(MicrophoneTest.init)
+        servers.publicName = { [publicServers] in publicServers.name(of: $0) }
         // Before the server list existed only the last form was kept; start the list with it.
         let lastForm = ConnectForm.load()
         if servers.favorites.isEmpty, servers.recents.isEmpty, lastForm.isValid {
