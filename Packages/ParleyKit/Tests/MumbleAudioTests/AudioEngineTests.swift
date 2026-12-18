@@ -8,14 +8,18 @@ import Testing
 @Suite struct AudioEngineTests {
     private let log = GraphLog()
 
-    private func makeEngine(buildTime: TimeInterval = 0.05) throws -> AudioEngine {
-        try AudioEngine(graph: FakeGraph(log: log, buildTime: buildTime), requestMicrophoneAccess: { true })
+    private func makeEngine() throws -> AudioEngine {
+        try AudioEngine(graph: FakeGraph(log: log), requestMicrophoneAccess: { true })
     }
 
-    /// Waits until the graph's queue did everything requested so far.
-    private func waitForBuilds(_ count: Int) async throws {
-        for _ in 0..<500 where log.builds.count < count { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(log.builds.count == count)
+    /// Waits for something that is certain to happen. The limit only ends a broken test, so
+    /// it's generous: CI machines can be very slow.
+    private func wait(until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "waited too long")
+            try await Task.sleep(for: .milliseconds(2))
+        }
     }
 
     @Test func buildsOffTheMainThread() async throws {
@@ -37,21 +41,29 @@ import Testing
     }
 
     @Test func stopDuringStartEndsStopped() async throws {
-        let engine = try makeEngine(buildTime: 0.2)
+        let engine = try makeEngine()
+        log.holdBuilds()
+        defer { log.releaseBuilds() }
         let start = Task { try await engine.start() }
-        for _ in 0..<500 where !log.isBuilding { try await Task.sleep(for: .milliseconds(1)) }
+        try await wait { log.isBuilding }
         engine.stop()
+        log.releaseBuilds()
         try await start.value // no error: it was stopped on purpose
         #expect(!engine.isRunning)
         #expect(!log.isRunning)
     }
 
     @Test func startAfterStopDuringStartEndsRunning() async throws {
-        let engine = try makeEngine(buildTime: 0.2)
+        let engine = try makeEngine()
+        log.holdBuilds()
+        defer { log.releaseBuilds() }
         let first = Task { try await engine.start() }
-        for _ in 0..<500 where !log.isBuilding { try await Task.sleep(for: .milliseconds(1)) }
+        try await wait { log.isBuilding }
         engine.stop()
-        try await engine.start()
+        let second = Task { try await engine.start() }
+        try await wait { engine.revision == 3 } // start, stop, start
+        log.releaseBuilds()
+        try await second.value
         try await first.value
         #expect(engine.isRunning)
         #expect(log.isRunning)
@@ -60,10 +72,13 @@ import Testing
     }
 
     @Test func settingChangedDuringStartIsUsed() async throws {
-        let engine = try makeEngine(buildTime: 0.2)
+        let engine = try makeEngine()
+        log.holdBuilds()
+        defer { log.releaseBuilds() }
         let start = Task { try await engine.start() }
-        for _ in 0..<500 where !log.isBuilding { try await Task.sleep(for: .milliseconds(1)) }
+        try await wait { log.isBuilding }
         engine.inputDeviceUID = "other"
+        log.releaseBuilds()
         try await start.value
         #expect(engine.isRunning)
         #expect(log.builds.map(\.inputDeviceUID) == [nil, "other"])
@@ -75,7 +90,7 @@ import Testing
         #expect(log.builds.isEmpty)
         try await engine.start()
         engine.reselectDevices()
-        try await waitForBuilds(2)
+        try await wait { log.builds.count == 2 }
         engine.stop()
         engine.usesVoiceProcessing = true
         try await engine.start()
@@ -103,6 +118,8 @@ private final class GraphLog: Sendable {
         var fails = false
     }
     private let state = Mutex(State())
+    private let gate = NSCondition()
+    private let isHeld = Mutex(false)
 
     var builds: [AudioGraphSettings] { state.withLock { $0.builds } }
     var isBuilding: Bool { state.withLock { $0.isBuilding } }
@@ -111,6 +128,22 @@ private final class GraphLog: Sendable {
     var fails: Bool {
         get { state.withLock { $0.fails } }
         set { state.withLock { $0.fails = newValue } }
+    }
+
+    /// Makes builds wait until `releaseBuilds()`, so a test can act during one.
+    func holdBuilds() { isHeld.withLock { $0 = true } }
+
+    func releaseBuilds() {
+        gate.lock()
+        isHeld.withLock { $0 = false }
+        gate.broadcast()
+        gate.unlock()
+    }
+
+    func waitWhileHeld() {
+        gate.lock()
+        while isHeld.withLock({ $0 }) { gate.wait() }
+        gate.unlock()
     }
 
     func begin(_ settings: AudioGraphSettings) {
@@ -132,18 +165,16 @@ private final class GraphLog: Sendable {
 
 private final class FakeGraph: AudioGraphBuilding {
     private let log: GraphLog
-    private let buildTime: TimeInterval
 
-    init(log: GraphLog, buildTime: TimeInterval) {
+    init(log: GraphLog) {
         self.log = log
-        self.buildTime = buildTime
     }
 
     var isRunning: Bool { log.isRunning }
 
     func build(_ settings: AudioGraphSettings) throws(AudioEngineError) -> Bool {
         log.begin(settings)
-        Thread.sleep(forTimeInterval: buildTime)
+        log.waitWhileHeld()
         let fails = log.fails
         log.end(running: !fails)
         if fails { throw .startFailed("test") }

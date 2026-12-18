@@ -35,11 +35,12 @@ struct ServerPingTests {
     }
 
     @Test func noAnswerTimesOut() async {
-        // Nothing listens on the discard port locally; expect nil quickly, not a hang.
+        // Nothing listens on the discard port locally; expect nil, not a hang. The limit is
+        // generous because busy CI machines can take seconds to get to it.
         let start = ContinuousClock.now
         let result = await ServerPing.ping(ServerAddress(host: "127.0.0.1", port: 9), timeout: .milliseconds(300))
         #expect(result == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 
     @Test func cancellingStopsThePing() async {

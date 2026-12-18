@@ -59,8 +59,8 @@ public final class AudioEngine {
 
     private let runner: AudioGraphRunner
     private let requestMicrophoneAccess: @Sendable () async -> Bool
-    /// Counts requested changes; only the newest one's outcome counts.
-    private var revision = 0
+    /// Counts requested changes; only the newest one's outcome counts. Readable for tests.
+    private(set) var revision = 0
     private var pendingUpdate: Task<Void, Never>?
     private var configurationTask: Task<Void, Never>?
     private var restartCheck: Task<Void, Never>?
