@@ -12,7 +12,9 @@ final class AudioGraphRunner: @unchecked Sendable {
         case superseded
     }
 
-    private let queue = DispatchQueue(label: "parley.audio-graph", qos: .userInitiated)
+    /// Not above `default`: starting and releasing an `AVAudioEngine` waits for system audio threads
+    /// of that priority, and waiting for a lower one is a priority inversion (Xcode: "hang risk").
+    private let queue = DispatchQueue(label: "parley.audio-graph", qos: .default)
     private let latestRevision = Atomic<Int>(0)
 
     // Queue-confined state.
