@@ -28,6 +28,8 @@ extension ConnectionModel {
     func closeConversation(_ partner: SessionID) {
         privateConversations.removeAll { $0 == partner }
         unread[.user(partner)] = nil
+        chatState.drafts[.user(partner)] = nil
+        chatState.firstUnread[.user(partner)] = nil
         if selectedConversation == .user(partner) { selectedConversation = .channel }
     }
 
@@ -44,6 +46,12 @@ extension ConnectionModel {
         }
         if conversation != selectedConversation {
             unread[conversation, default: 0] += 1
+        }
+        // Marks where to start reading: also in the shown conversation while the window is
+        // in the background.
+        if conversation != selectedConversation || !MainWindowController.shared.isMainWindowKey,
+           chatState.firstUnread[conversation] == nil {
+            chatState.firstUnread[conversation] = message.id
         }
     }
 
@@ -77,6 +85,7 @@ extension ConnectionModel {
     private func send(html: String) {
         guard let own = ownUser else { return }
         let session = session
+        chatState.firstUnread[selectedConversation] = nil // answering means it's read
         switch selectedConversation {
         case .channel:
             let channelID = own.channelID

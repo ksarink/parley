@@ -278,7 +278,7 @@ final class AppModel {
         }
         connection.onIncomingMessage = { [weak self, weak connection] message in
             let channelName = message.channelIDs.first.flatMap { connection?.model.channels[$0]?.name }
-            self?.chatNotifier.received(message, channelName: channelName)
+            self?.chatNotifier.received(message, channelName: channelName, isMention: connection?.mentionsUs(message) == true)
         }
         self.connection = connection
         connection.start()

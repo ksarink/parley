@@ -27,14 +27,17 @@ final class ChatNotifier {
         }
     }
 
-    /// `channelName` is where it was posted; ignored for private messages.
-    func received(_ message: ChatMessage, channelName: String?) {
-        guard !NSApp.isActive else { return }
-        unread += 1
-        NSApp.dockTile.badgeLabel = String(unread)
+    /// `channelName` is where it was posted; ignored for private messages. Mentions of us
+    /// also notify while Parley is active, unless its window is in front.
+    func received(_ message: ChatMessage, channelName: String?, isMention: Bool = false) {
+        guard !NSApp.isActive || (isMention && !MainWindowController.shared.isMainWindowKey) else { return }
+        if !NSApp.isActive { // cleared when Parley becomes active
+            unread += 1
+            NSApp.dockTile.badgeLabel = String(unread)
+        }
 
         let content = UNMutableNotificationContent()
-        content.title = message.senderName
+        content.title = isMention ? "\(message.senderName) mentioned you" : message.senderName
         if message.isPrivate {
             content.subtitle = "Private message"
         } else if let channelName {

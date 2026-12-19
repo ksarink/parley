@@ -20,6 +20,56 @@ enum ChatItem: Identifiable {
     }
 }
 
+extension ChatItem {
+    var date: Date {
+        switch self {
+        case .message(let message, _): message.date
+        case .event(let event): event.date
+        }
+    }
+}
+
+/// A chat item as shown: messages from the same sender in a row form a group, and only the
+/// group's first one shows the name and time. A new group starts after a pause, and at least
+/// every so often, so the shown times stay close. A new day gets a separator.
+struct ChatLine: Identifiable {
+    let item: ChatItem
+    /// Shown below a day separator.
+    let startsDay: Bool
+    /// A message that shows its sender and time (always true for events).
+    let startsGroup: Bool
+
+    var id: UUID { item.id }
+
+    /// A longer pause starts a new group.
+    static let pause: TimeInterval = 5 * 60
+    /// A group showing one time doesn't last longer than this.
+    static let longestGroup: TimeInterval = 15 * 60
+
+    static func lines(_ items: [ChatItem], now: Date = .now, calendar: Calendar = .current) -> [ChatLine] {
+        var lines: [ChatLine] = []
+        lines.reserveCapacity(items.count)
+        var previous: ChatItem?
+        var groupStart: Date?
+        for item in items {
+            let startsDay = previous.map { !calendar.isDate($0.date, inSameDayAs: item.date) }
+                ?? !calendar.isDate(item.date, inSameDayAs: now) // an older first line says which day
+            var startsGroup = true
+            if case .message(let message, _) = item, !startsDay,
+               case .message(let last, _) = previous, let groupStart,
+               last.sender == message.sender, last.senderName == message.senderName, last.isTree == message.isTree,
+               message.date.timeIntervalSince(last.date) <= pause,
+               message.date.timeIntervalSince(groupStart) <= longestGroup {
+                startsGroup = false
+            }
+            if startsGroup { groupStart = item.date }
+            lines.append(ChatLine(item: item, startsDay: startsDay, startsGroup: startsGroup))
+            previous = item
+        }
+        return lines
+    }
+}
+
 struct ChatEvent: Identifiable {
     let id = UUID()
     let date: Date

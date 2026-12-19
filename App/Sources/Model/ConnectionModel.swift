@@ -36,6 +36,8 @@ final class ConnectionModel {
     var conversationNames: [SessionID: String] = [:]
     /// Unread messages per conversation that isn't shown.
     var unread: [Conversation: Int] = [:]
+    /// Drafts, where unread messages start, and the search.
+    let chatState = ChatState()
     /// Latest connection statistics per user, as requested.
     var userStatistics: [SessionID: UserStatistics] = [:]
     /// Users whose statistics the server refuses us (we may not enter their channel).
