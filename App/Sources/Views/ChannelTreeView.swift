@@ -159,7 +159,7 @@ private struct UserRow: View {
             // then waves.
             if let avatar = connection.avatarImages[user.id] {
                 AvatarView(image: avatar, size: 18, isTalking: isTalking)
-                    .modifier(AvatarHoverPreview(image: avatar, name: user.name))
+                    .modifier(AvatarHoverPreview(image: avatar, name: user.name, isEnabled: !showsInfo))
                     .frame(width: 22)
                     .accessibilityLabel(isTalking ? "Talking" : "")
             } else {

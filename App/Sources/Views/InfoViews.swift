@@ -9,6 +9,8 @@ struct UserInfoView: View {
     let connection: ConnectionModel
 
     @State private var commentHeight: CGFloat = 0
+    /// The avatar shown large (click it), as big as the hover preview in the channel list.
+    @State private var avatarEnlarged = false
 
     private var stats: UserStatistics? { connection.userStatistics[user.id] }
     private var hasComment: Bool { !user.comment.isEmpty || user.commentHash != nil }
@@ -16,10 +18,27 @@ struct UserInfoView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if avatarEnlarged, let avatar = connection.avatarImages[user.id] {
+                Button { withAnimation(.snappy) { avatarEnlarged = false } } label: {
+                    let side = AvatarHoverPreview.previewSide(of: avatar)
+                    Image(nsImage: avatar)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: side, height: side)
+                        .clipShape(.rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .help("Click to make smaller")
+            }
             // Avatar, with the name and comment beside it.
             HStack(alignment: .top, spacing: 12) {
-                if let avatar = connection.avatarImages[user.id] {
-                    AvatarView(image: avatar, size: 72, isTalking: false)
+                if !avatarEnlarged, let avatar = connection.avatarImages[user.id] {
+                    Button { withAnimation(.snappy) { avatarEnlarged = true } } label: {
+                        AvatarView(image: avatar, size: 72, isTalking: false)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to enlarge")
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -321,70 +340,5 @@ enum InfoFormat {
         packets.lossRate.map {
             "\($0.formatted(.percent.precision(.fractionLength(1)))) (\(packets.lost) lost, \(packets.late) late)"
         }
-    }
-}
-
-/// A round avatar; a green ring while the user talks.
-struct AvatarView: View {
-    let image: NSImage
-    let size: CGFloat
-    let isTalking: Bool
-
-    var body: some View {
-        Image(nsImage: image)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFill()
-            .frame(width: size, height: size)
-            .clipShape(.circle)
-            .overlay {
-                Circle().strokeBorder(isTalking ? Color.green : Color.secondary.opacity(0.3), lineWidth: isTalking ? 2 : 0.5)
-            }
-    }
-}
-
-/// Shows an avatar larger in a popover while the mouse rests on it (after a short delay, like a
-/// tooltip, so moving across the list doesn't flash it).
-struct AvatarHoverPreview: ViewModifier {
-    let image: NSImage
-    let name: String
-    @State private var isHovering = false
-    @State private var showsPreview = false
-
-    /// Up to 256 pt for large avatars (sharp on Retina from 512 px); small ones stay at 128 pt so
-    /// they don't get blurry.
-    private var previewSide: CGFloat {
-        let pixels = image.representations.map(\.pixelsWide).max() ?? 0
-        return min(256, max(128, CGFloat(pixels) / 2))
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .contentShape(.circle)
-            .onHover { hovering in
-                isHovering = hovering
-                guard hovering else {
-                    showsPreview = false
-                    return
-                }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    if isHovering { showsPreview = true }
-                }
-            }
-            .popover(isPresented: $showsPreview, arrowEdge: .trailing) {
-                VStack(spacing: 8) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                        .frame(width: previewSide, height: previewSide)
-                        .clipShape(.rect(cornerRadius: 12))
-                    Text(name)
-                        .font(.body.weight(.medium))
-                        .lineLimit(1)
-                }
-                .padding(12)
-            }
     }
 }
