@@ -10,67 +10,68 @@ struct MenuBarLabel: View {
     let appModel: AppModel
 
     var body: some View {
-        if let image = MenuBarIcons.image(for: symbol, talking: isTalking) {
+        if let image = MenuBarIcons.image(for: icon) {
             Image(nsImage: image)
-                .accessibilityLabel(isTalking ? "Parley, talking" : "Parley")
+                .accessibilityLabel(icon == .talking ? "Parley, talking" : "Parley")
         } else {
-            Image(systemName: symbol)
+            Image(systemName: "bubble.left")
         }
     }
 
-    private var isTalking: Bool {
-        guard let connection = appModel.connection, let own = connection.model.ownSession else { return false }
-        return symbol == MenuBarIcons.connected && connection.talking.contains(own)
-    }
-
-    private var symbol: String {
+    private var icon: MenuBarIcons.Icon {
         guard let connection = appModel.connection, connection.state.isActive || appModel.reconnect != nil,
               let own = connection.ownUser else {
-            return MenuBarIcons.disconnected
+            return .disconnected
         }
-        if own.isSelfDeafened || own.isDeafened { return MenuBarIcons.deafened }
-        if own.isSelfMuted || own.isMuted || own.isSuppressed { return MenuBarIcons.muted }
-        return MenuBarIcons.connected
+        if own.isSelfDeafened || own.isDeafened { return .deafened }
+        if own.isSelfMuted || own.isMuted || own.isSuppressed { return .muted }
+        return connection.talking.contains(own.id) ? .talking : .connected
     }
 }
 
 @MainActor
 private enum MenuBarIcons {
-    static let disconnected = "person.wave.2"
-    static let connected = "person.wave.2.fill"
-    static let muted = "mic.slash.fill"
-    static let deafened = "speaker.slash.fill"
-    private static let all = [disconnected, connected, muted, deafened]
+    enum Icon: CaseIterable {
+        case disconnected, connected, talking, muted, deafened
 
-    /// Big enough for every symbol at its default size.
-    private static let canvas: NSSize = all.reduce(into: NSSize.zero) { size, name in
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
+        /// Parley's speech bubbles (asset catalog), or a symbol for muted and deafened.
+        var source: NSImage? {
+            switch self {
+            case .disconnected: NSImage(named: "tray-disconnected")
+            case .connected: NSImage(named: "tray-connected")
+            case .talking: NSImage(named: "tray-talking-coral")
+            case .muted: NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)
+            case .deafened: NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: nil)
+            }
+        }
+
+        /// Black or white as the menu bar needs; talking keeps its colour.
+        var isTemplate: Bool { self != .talking }
+    }
+
+    /// Big enough for every icon.
+    private static let canvas: NSSize = Icon.allCases.reduce(into: NSSize.zero) { size, icon in
+        guard let image = icon.source else { return }
         size.width = max(size.width, image.size.width)
         size.height = max(size.height, image.size.height)
     }
 
-    private static var cache: [String: NSImage] = [:]
+    private static var cache: [Icon: NSImage] = [:]
 
-    /// A template image (macOS picks black or white) or, while talking, a green one.
-    static func image(for symbol: String, talking: Bool) -> NSImage? {
-        let key = talking ? symbol + ".talking" : symbol
-        if let cached = cache[key] { return cached }
-        var symbolImage = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        if talking {
-            symbolImage = symbolImage?.withSymbolConfiguration(.init(paletteColors: [.systemGreen]))
-        }
-        guard let symbolImage, canvas != .zero else { return nil }
+    static func image(for icon: Icon) -> NSImage? {
+        if let cached = cache[icon] { return cached }
+        guard let source = icon.source, canvas != .zero else { return nil }
         let canvas = canvas
         let image = NSImage(size: canvas, flipped: false) { _ in
             let origin = NSPoint(
-                x: ((canvas.width - symbolImage.size.width) / 2).rounded(),
-                y: ((canvas.height - symbolImage.size.height) / 2).rounded()
+                x: ((canvas.width - source.size.width) / 2).rounded(),
+                y: ((canvas.height - source.size.height) / 2).rounded()
             )
-            symbolImage.draw(in: NSRect(origin: origin, size: symbolImage.size))
+            source.draw(in: NSRect(origin: origin, size: source.size))
             return true
         }
-        image.isTemplate = !talking
-        cache[key] = image
+        image.isTemplate = icon.isTemplate
+        cache[icon] = image
         return image
     }
 }
