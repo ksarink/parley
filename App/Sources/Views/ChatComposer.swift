@@ -10,11 +10,37 @@ struct ChatComposer: View {
     let connection: ConnectionModel
     let placeholder: String
     let isDisabled: Bool
-    @State private var draft = ""
+    /// Highlighted "@name" suggestion.
+    @State private var suggestionIndex = 0
+    /// Where the "@…" starts that Escape closed the suggestions for.
+    @State private var dismissedMention: Int?
     @State private var selection: TextSelection?
     @State private var images: [PendingImage] = []
     @State private var keyMonitor: Any?
     @FocusState private var inputFocused: Bool
+
+    /// Kept per conversation, so switching doesn't lose it.
+    private var draft: String {
+        get { connection.chatState.drafts[connection.selectedConversation] ?? "" }
+        nonmutating set { connection.chatState.drafts[connection.selectedConversation] = newValue.isEmpty ? nil : newValue }
+    }
+
+    private var draftBinding: Binding<String> { Binding { draft } set: { draft = $0 } }
+
+    /// The "@…" being typed, before Escape is taken into account.
+    private var typingRange: Range<Int>? {
+        Mentions.typing(in: draft, cursor: selectedOffsets.upperBound)?.range
+    }
+
+    /// The "@…" being typed and the people in our channel it could mean.
+    private var mention: (range: Range<Int>, users: [User])? {
+        guard inputFocused, let typing = Mentions.typing(in: draft, cursor: selectedOffsets.upperBound),
+              typing.range.lowerBound != dismissedMention else { return nil }
+        let users = connection.mentionableUsers
+        let names = Mentions.suggestions(for: typing.typed, among: users.map(\.name)).prefix(6)
+        let matching = names.compactMap { name in users.first { $0.name == name } }
+        return matching.isEmpty ? nil : (typing.range, matching)
+    }
 
     private var mayUseHTML: Bool { connection.serverInfo.allowsHTML }
     private var canSend: Bool {
@@ -33,7 +59,7 @@ struct ChatComposer: View {
                 formattingBar
             }
             HStack {
-                TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
+                TextField(placeholder, text: draftBinding, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused($inputFocused)
@@ -47,6 +73,15 @@ struct ChatComposer: View {
                     .buttonStyle(.borderless)
                     .disabled(!canSend)
             }
+            // Floats below the field (past the window if needed); nothing moves.
+            .background {
+                FloatingPanel(isShown: mention != nil) {
+                    if let mention {
+                        MentionSuggestions(users: mention.users, highlighted: min(suggestionIndex, mention.users.count - 1),
+                                           avatars: connection.avatarImages) { complete(with: $0) }
+                    }
+                }
+            }
         }
         .padding(10)
         .disabled(isDisabled)
@@ -58,6 +93,15 @@ struct ChatComposer: View {
         .onAppear(perform: installKeyMonitor)
         .onDisappear(perform: removeKeyMonitor)
         .onChange(of: connection.selectedConversation) { inputFocused = true }
+        .onChange(of: connection.chatState.focusRequest) {
+            inputFocused = true
+            selection = TextSelection(insertionPoint: draft.endIndex)
+        }
+        .onChange(of: mention?.range) { suggestionIndex = 0 }
+        // Escape closes the suggestions for one "@…"; any other (or none) brings them back.
+        .onChange(of: typingRange) { _, range in
+            if range?.lowerBound != dismissedMention { dismissedMention = nil }
+        }
     }
 
     // MARK: Pieces
@@ -107,7 +151,14 @@ struct ChatComposer: View {
             formatButton("Strikethrough", "strikethrough", key: "x", modifiers: [.command, .shift]) { wrap("~~", "~~") }
             formatButton("Code", "chevron.left.forwardslash.chevron.right", key: "e") { wrap("`", "`") }
             formatButton("Link", "link", key: "k") { wrap("[", "](https://)", selectingSuffix: "https://") }
-            formatButton("Quote", "text.quote", key: nil) { prefixLines("> ") }
+            formatButton("Quote", "text.quote", key: nil, help: "Quote (text selected in the chat, or these lines)") {
+                // Text selected in the chat becomes the quote; otherwise the lines being typed.
+                if let selected = ChatSelection.selectedText() {
+                    connection.chatState.insert(ChatState.quote(selected), into: connection.selectedConversation, onNewLine: true)
+                } else {
+                    prefixLines("> ")
+                }
+            }
             formatButton("List", "list.bullet", key: nil) { prefixLines("- ") }
             Divider().frame(height: 14).padding(.horizontal, 4)
             Button("Add Image", systemImage: "photo", action: chooseImages)
@@ -124,7 +175,7 @@ struct ChatComposer: View {
 
     private func formatButton(
         _ title: String, _ symbol: String, key: KeyEquivalent?, modifiers: EventModifiers = .command,
-        action: @escaping () -> Void
+        help: String? = nil, action: @escaping () -> Void
     ) -> some View {
         let shortcut = key.map { key in
             let shift = modifiers.contains(.shift) ? "⇧" : ""
@@ -132,7 +183,7 @@ struct ChatComposer: View {
         } ?? ""
         return Button(title, systemImage: symbol, action: action)
             .labelStyle(.iconOnly)
-            .help(title + shortcut)
+            .help((help ?? title) + shortcut)
             .modifier(OptionalShortcut(key: key, modifiers: modifiers))
     }
 
@@ -179,6 +230,7 @@ struct ChatComposer: View {
 
     private func send() {
         guard canSend else { return }
+        if !draft.isEmpty { connection.chatState.lastSent[connection.selectedConversation] = draft }
         connection.sendMessage(draft, images: images.map(\.data))
         draft = ""
         images = []
@@ -230,7 +282,15 @@ struct ChatComposer: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if inputFocused, let handled = handleSuggestionKey(event) { return handled ? nil : event }
             if event.keyCode == 36 || event.keyCode == 76 { return handleReturn(event) }
+            if event.keyCode == 126, inputFocused, draft.isEmpty, images.isEmpty,
+               event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]),
+               let last = connection.chatState.lastSent[connection.selectedConversation] {
+                // ↑ in an empty field: the last message again, to fix or resend.
+                setDraft(last, cursor: last.count)
+                return nil
+            }
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                   event.charactersIgnoringModifiers == "v", inputFocused, mayUseHTML else { return event }
             let pasteboard = NSPasteboard.general
@@ -239,6 +299,27 @@ struct ChatComposer: View {
             add(data)
             return nil
         }
+    }
+
+    /// Keys for the "@name" suggestions while they show: ↑ ↓ choose, Return or Tab complete,
+    /// Escape closes. `nil` when they don't show (or for other keys).
+    private func handleSuggestionKey(_ event: NSEvent) -> Bool? {
+        guard let mention, event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]) else { return nil }
+        switch event.keyCode {
+        case 125: suggestionIndex = min(suggestionIndex + 1, mention.users.count - 1)
+        case 126: suggestionIndex = max(suggestionIndex - 1, 0)
+        case 36, 76, 48: complete(with: mention.users[min(suggestionIndex, mention.users.count - 1)])
+        case 53: dismissedMention = mention.range.lowerBound
+        default: return nil
+        }
+        return true
+    }
+
+    private func complete(with user: User) {
+        guard let mention else { return }
+        let result = Mentions.complete(draft, range: mention.range, with: user.name)
+        setDraft(result.text, cursor: result.cursor)
+        inputFocused = true
     }
 
     private func handleReturn(_ event: NSEvent) -> NSEvent? {
