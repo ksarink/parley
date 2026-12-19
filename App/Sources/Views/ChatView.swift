@@ -42,6 +42,10 @@ struct ChatView: View {
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // Messages end below the top bar instead of scrolling under it: from macOS 26
+                // the bar is see-through, and the blur over the messages goes away while the
+                // window isn't key (e.g. with the server information open).
+                .clipped()
                 .onChange(of: items.last?.id) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
                 }
