@@ -6,15 +6,27 @@ struct ServerView: View {
     @Environment(AppModel.self) private var appModel
     @State private var editsAccessTokens = false
     @State private var showsServerInfo = false
+    @State private var columns = NavigationSplitViewVisibility.automatic
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             ChannelTreeView(connection: connection)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+                .toolbar {
+                    // In the sidebar's part of the toolbar, next to the button that hides it.
+                    ToolbarItemGroup {
+                        ChannelFilterButton(connection: connection)
+                        FindMeButton(connection: connection)
+                    }
+                }
         } detail: {
             ChatView(connection: connection)
                 // On the chat column, so the buttons can form two groups (see `toolbar`).
                 .toolbar { toolbar }
+        }
+        // "Show in Channel List" from the chat opens the list when hidden.
+        .onChange(of: connection.channelList.pendingReveal) { _, reveal in
+            if reveal != nil, columns == .detailOnly { columns = .all }
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {

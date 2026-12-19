@@ -95,6 +95,9 @@ struct MessageRow: View {
 
     /// Right-click on the avatar or name.
     @ViewBuilder private var personMenu: some View {
+        if let sender {
+            Button("Show in Channel List", systemImage: "scope") { connection.channelList.reveal(sender.id) }
+        }
         if let sender, !isOwn {
             Button("Mention \(sender.name)") {
                 connection.chatState.insert("@\(sender.name) ", into: connection.selectedConversation, onNewLine: false)

@@ -38,6 +38,8 @@ final class ConnectionModel {
     var unread: [Conversation: Int] = [:]
     /// Drafts, where unread messages start, and the search.
     let chatState = ChatState()
+    /// The channel list's filter, and who to show in it.
+    let channelList = ChannelListState()
     /// Latest connection statistics per user, as requested.
     var userStatistics: [SessionID: UserStatistics] = [:]
     /// Users whose statistics the server refuses us (we may not enter their channel).

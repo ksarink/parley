@@ -8,14 +8,44 @@ import SwiftUI
 struct ChannelTreeView: View {
     let connection: ConnectionModel
     @State private var collapsed: Set<ChannelID> = []
+    /// Briefly marked after "Show Me" or "Show in Channel List".
+    @State private var highlighted: SessionID?
+    /// What was collapsed before filtering: a filter opens everything so no match hides in a
+    /// closed channel, and clearing it brings this back.
+    @State private var collapsedBeforeFilter: Set<ChannelID>?
 
     var body: some View {
-        List {
-            if connection.model.channels[ServerModel.rootChannelID] != nil {
-                ChannelNode(id: ServerModel.rootChannelID, connection: connection, collapsed: $collapsed)
+        let filter = connection.treeFilter
+        let visible = connection.model.visibleTree(filter)
+        ScrollViewReader { proxy in
+            List {
+                if filter.isActive {
+                    ChannelFilterBanner(list: connection.channelList, isEmpty: visible.users.isEmpty && visible.channels.count <= 1)
+                }
+                if connection.model.channels[ServerModel.rootChannelID] != nil {
+                    ChannelNode(
+                        id: ServerModel.rootChannelID, connection: connection, collapsed: $collapsed,
+                        visible: visible, highlighted: highlighted
+                    )
+                }
+            }
+            .listStyle(.sidebar)
+            .onChange(of: connection.channelList.pendingReveal) { _, reveal in
+                if let reveal { show(reveal.user, proxy: proxy) }
+            }
+            .onAppear {
+                if let reveal = connection.channelList.pendingReveal { show(reveal.user, proxy: proxy) }
+            }
+            .onChange(of: filter.isActive) { _, isActive in
+                if isActive {
+                    collapsedBeforeFilter = collapsed
+                    collapsed = []
+                } else if let before = collapsedBeforeFilter {
+                    collapsed = before
+                    collapsedBeforeFilter = nil
+                }
             }
         }
-        .listStyle(.sidebar)
         .sheet(item: Binding {
             connection.passwordPrompt.flatMap { connection.model.channels[$0] }
         } set: { connection.passwordPrompt = $0?.id }) { channel in
@@ -27,12 +57,42 @@ struct ChannelTreeView: View {
             }
         }
     }
+
+    /// Makes `user` visible (clearing a filter that hides them, opening collapsed channels),
+    /// scrolls to the middle of the list and marks them for a moment.
+    private func show(_ user: SessionID, proxy: ScrollViewProxy) {
+        connection.channelList.pendingReveal = nil
+        guard let channel = connection.model.users[user]?.channelID else { return }
+        if !connection.model.visibleTree(connection.treeFilter).users.contains(user) {
+            connection.channelList.clearFilters()
+        }
+        var next: ChannelID? = channel
+        while let id = next {
+            collapsed.remove(id)
+            next = connection.model.channels[id]?.parentID
+        }
+        Task {
+            // After the list shows the opened channels.
+            try? await Task.sleep(for: .milliseconds(50))
+            withAnimation { proxy.scrollTo(TreeRowID.user(user), anchor: .center) }
+            highlighted = user
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { if highlighted == user { highlighted = nil } }
+        }
+    }
+}
+
+/// Row ids, to scroll to.
+enum TreeRowID: Hashable {
+    case user(SessionID)
 }
 
 private struct ChannelNode: View {
     let id: ChannelID
     let connection: ConnectionModel
     @Binding var collapsed: Set<ChannelID>
+    let visible: VisibleTree
+    let highlighted: SessionID?
     @State private var isDropTarget = false
     @State private var showsDescription = false
     @State private var sheet: ChannelSheet?
@@ -42,11 +102,18 @@ private struct ChannelNode: View {
         let model = connection.model
         if let channel = model.channels[id] {
             DisclosureGroup(isExpanded: expanded) {
-                ForEach(model.users(in: id)) { user in
+                ForEach(model.users(in: id).filter { visible.users.contains($0.id) }) { user in
                     UserRow(user: user, connection: connection)
+                        .listRowBackground(
+                            highlighted == user.id ? RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.25)) : nil
+                        )
+                        .id(TreeRowID.user(user.id))
                 }
-                ForEach(model.subchannels(of: id)) { child in
-                    ChannelNode(id: child.id, connection: connection, collapsed: $collapsed)
+                ForEach(model.subchannels(of: id).filter { visible.channels.contains($0.id) }) { child in
+                    ChannelNode(
+                        id: child.id, connection: connection, collapsed: $collapsed,
+                        visible: visible, highlighted: highlighted
+                    )
                 }
             } label: {
                 ChannelRow(channel: channel, isCurrent: model.ownUser?.channelID == id) {
