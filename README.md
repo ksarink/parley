@@ -19,6 +19,7 @@ Packages/ParleyKit/
   Sources/CSpeexJitter/   speexdsp 1.2.1 jitter buffer (vendored)
 Tools/
   test-server/            docker compose: Mumble 1.4 (:64738) + latest (:64739)
+    bots/                 sound-quality bots (profile `bots`)
 project.yml               xcodegen project definition (the .xcodeproj is generated)
 ```
 
@@ -36,6 +37,14 @@ open Parley.xcodeproj
 
 # Test servers (superuser password: parley-dev)
 docker compose -f Tools/test-server/docker-compose.yml up -d
+
+# Sound-quality bots: one per Opus bitrate (8–128 kbps), each looping the same
+# audio in its own channel under "Sound quality". Plays the files in
+# Tools/test-server/bots/audio/ (make-samples.sh adds a speech clip plus
+# full-band public-domain piano and orchestra recordings), or a synthetic
+# sweep/chord/noise track when that folder is empty.
+Tools/test-server/bots/make-samples.sh
+docker compose -f Tools/test-server/docker-compose.yml --profile bots up -d --build
 
 # Integration tests against those servers (also adds + removes a temporary
 # test certificate in the login keychain)

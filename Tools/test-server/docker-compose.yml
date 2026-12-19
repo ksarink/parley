@@ -27,3 +27,28 @@ services:
       MUMBLE_CONFIG_AUTOBANATTEMPTS: "0"
     volumes:
       - ./data/current:/data
+
+  # Sound-quality bots (see bots/bots.py). Not started by a plain `up`:
+  #   docker compose -f Tools/test-server/docker-compose.yml --profile bots up -d --build
+  # Drop audio files into bots/audio/ to play them instead of the synthetic track.
+  bots-legacy:
+    profiles: [bots]
+    build: ./bots
+    depends_on: [legacy]
+    restart: on-failure
+    environment:
+      MUMBLE_HOST: legacy
+      SUPERUSER_PASSWORD: parley-dev
+    volumes:
+      - ./bots/audio:/audio:ro
+
+  bots-current:
+    profiles: [bots]
+    build: ./bots
+    depends_on: [current]
+    restart: on-failure
+    environment:
+      MUMBLE_HOST: current
+      SUPERUSER_PASSWORD: parley-dev
+    volumes:
+      - ./bots/audio:/audio:ro
