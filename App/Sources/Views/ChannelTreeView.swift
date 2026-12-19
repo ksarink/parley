@@ -248,7 +248,14 @@ private struct UserRow: View {
             statusIcons
         }
         .contentShape(.rect)
-        // A click shows who this is: connection details and comment.
+        // A double-click opens a private chat (not with ourselves); a click shows who this is:
+        // connection details and comment. The double-click goes first, so SwiftUI tells them apart.
+        .onTapGesture(count: 2) {
+            guard !isSelf else { return }
+            showsInfo = false
+            connection.openConversation(with: user)
+            connection.chatState.focusRequest += 1 // ready to type
+        }
         .onTapGesture { showsInfo.toggle() }
         .contextMenu {
             UserMenu(
