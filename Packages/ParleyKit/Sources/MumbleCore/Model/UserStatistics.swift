@@ -56,7 +56,8 @@ public struct UserStatistics: Sendable, Equatable {
         if message.hasUdpPingAvg, message.udpPackets > 0 { udpPing = message.udpPingAvg }
         tcpPackets = message.tcpPackets
         udpPackets = message.udpPackets
-        if message.hasBandwidth { bandwidth = message.bandwidth }
+        // The server sends bytes per second (upstream Mumble shows it as bandwidth / 125 kbit/s).
+        if message.hasBandwidth { bandwidth = UInt32(clamping: UInt64(message.bandwidth) * 8) }
         if message.hasAddress { address = Self.describeAddress(message.address) }
         if message.hasStrongCertificate { strongCertificate = message.strongCertificate }
         if message.hasOpus { usesOpus = message.opus }

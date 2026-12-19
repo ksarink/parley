@@ -59,6 +59,14 @@ struct ChannelPasswordTests {
         #expect(UserStatistics.describeAddress(Data([1, 2])) == nil)
     }
 
+    @Test func convertsVoiceBandwidthFromBytesToBits() {
+        var message = MumbleProto_UserStats()
+        message.bandwidth = 16_000  // bytes per second, as the server sends it
+        #expect(UserStatistics(message).bandwidth == 128_000)
+        message.bandwidth = .max
+        #expect(UserStatistics(message).bandwidth == .max)
+    }
+
     @Test func permissionQueryFlushClearsKnownPermissions() {
         var model = ServerModel()
         var query = MumbleProto_PermissionQuery()
