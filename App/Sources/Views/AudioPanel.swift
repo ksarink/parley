@@ -67,14 +67,15 @@ private struct TransmitSection: View {
         @Bindable var appModel = appModel
         VStack(alignment: .leading, spacing: 8) {
             Text("Transmit").font(.headline)
-            Picker("Transmit", selection: $appModel.transmitMode) {
-                ForEach(TransmitMode.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            // Never squeezed: the panel grows to fit the three modes.
-            .fixedSize()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
+            // Full width in Settings; never squeezed: the toolbar panel grows to fit the modes.
+            FillingSegmentedPicker(selection: $appModel.transmitMode, options: TransmitMode.allCases, title: \.title)
+                .accessibilityLabel("Transmit")
+                .background {
+                    FillingSegmentedPicker(selection: $appModel.transmitMode, options: TransmitMode.allCases, title: \.title)
+                        .fixedSize()
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
+                }
             if appModel.transmitMode == .pushToTalk {
                 PushToTalkAccessWarning()
             }
@@ -211,6 +212,46 @@ struct OutputSection: View {
 }
 
 // MARK: - Shared controls
+
+/// Segmented control that stretches to the width it gets (SwiftUI's keeps its own width and
+/// centres), but never below the width its titles need.
+struct FillingSegmentedPicker<Value: Hashable>: NSViewRepresentable {
+    @Binding var selection: Value
+    let options: [Value]
+    let title: (Value) -> String
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: options.map(title), trackingMode: .selectOne,
+            target: context.coordinator, action: #selector(Coordinator.changed(_:))
+        )
+        control.segmentDistribution = .fill
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        control.selectedSegment = options.firstIndex(of: selection) ?? -1
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView control: NSSegmentedControl, context: Context) -> CGSize? {
+        let natural = control.intrinsicContentSize
+        return CGSize(width: max(proposal.width ?? natural.width, natural.width), height: natural.height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    @MainActor final class Coordinator: NSObject {
+        var parent: FillingSegmentedPicker
+
+        init(parent: FillingSegmentedPicker) { self.parent = parent }
+
+        @objc func changed(_ control: NSSegmentedControl) {
+            guard parent.options.indices.contains(control.selectedSegment) else { return }
+            parent.selection = parent.options[control.selectedSegment]
+        }
+    }
+}
 
 /// "System Default (name)", then every device, then the chosen one if it's unplugged.
 private struct DevicePicker: View {
