@@ -34,7 +34,8 @@ struct ConnectView: View {
 
             Form {
                 TextField("Server", text: $form.host, prompt: Text("mumble.example.com"))
-                TextField("Port", value: $form.port, format: .number.grouping(.never))
+                TextField("Port", value: portField, format: .number.grouping(.never),
+                          prompt: Text(String(ServerAddress.defaultPort)))
                 TextField("Username", text: $form.username)
                     .anchorPreference(key: UsernameBoundsKey.self, value: .bounds) { $0 }
                 SecureField("Password", text: $form.password, prompt: Text("Optional"))
@@ -75,6 +76,16 @@ struct ConnectView: View {
                     .hidden()
                     .accessibilityHidden(true)
             }
+        }
+    }
+
+    /// The port as the field shows it: empty for the default port, which the grey prompt then
+    /// shows instead; clearing the field goes back to the default.
+    private var portField: Binding<UInt16?> {
+        Binding {
+            form.port == ServerAddress.defaultPort ? nil : form.port
+        } set: {
+            form.port = $0 ?? ServerAddress.defaultPort
         }
     }
 
