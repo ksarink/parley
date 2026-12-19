@@ -59,6 +59,10 @@ final class ConnectionModel {
     /// Connected, but the microphone and speakers aren't ready yet (takes about a second).
     private(set) var isStartingAudio = false
     var transmitMode: TransmitMode { didSet { updateAudio() } }
+    /// The quality chosen in the settings; what is sent is `sentVoiceQuality`.
+    var voiceQuality: VoiceQuality { didSet { applyVoiceQuality() } }
+    /// `voiceQuality`, with the bitrate lowered to fit the server's bandwidth limit.
+    var sentVoiceQuality: VoiceQuality { voiceQuality.fitting(maxBandwidth: serverInfo.maxBandwidth.map(Int.init)) }
     /// Record-then-play check of your own voice; `nil` without audio.
     let microphoneTest: MicrophoneTest?
     /// Push-to-talk key or button held.
@@ -97,7 +101,7 @@ final class ConnectionModel {
     /// `audio` and `microphoneTest` are shared by all connections, but only one at a time uses them.
     init(
         configuration: SessionConfiguration, audio: AudioEngine?, microphoneTest: MicrophoneTest?,
-        transmitMode: TransmitMode, localUsers: LocalUserSettings, accessTokens: AccessTokenStore,
+        transmitMode: TransmitMode, voiceQuality: VoiceQuality, localUsers: LocalUserSettings, accessTokens: AccessTokenStore,
         avatars: AvatarStore, identityID: UUID?
     ) {
         avatarStore = avatars
@@ -108,6 +112,7 @@ final class ConnectionModel {
         hasCertificate = configuration.identity != nil
         self.audio = audio
         self.transmitMode = transmitMode
+        self.voiceQuality = voiceQuality
         self.microphoneTest = microphoneTest
         var configuration = configuration
         if let mixer = audio?.mixer {
@@ -126,6 +131,7 @@ final class ConnectionModel {
         }
         session = Session(configuration: configuration)
         microphoneTest?.onPhaseChange = { [weak self] in self?.updateAudio() }
+        applyVoiceQuality()
     }
 
     var ownUser: User? { model.ownUser }
@@ -201,7 +207,7 @@ final class ConnectionModel {
             applyRestoreIfReady()
         case .serverInfo(let info):
             serverInfo = info
-            audio?.capture.setBitrate(Self.bitrate(forMaxBandwidth: info.maxBandwidth))
+            applyVoiceQuality()
         case .textMessage(let message):
             chat.append(.message(message))
             receivedMessage(message)
@@ -353,13 +359,8 @@ extension ConnectionModel {
         if now != talking { talking = now }
     }
 
-    /// Opus bitrate that fits the server's bandwidth limit (which includes packet overhead).
-    static func bitrate(forMaxBandwidth maxBandwidth: UInt32?) -> Int32 {
-        let preferred = 40_000
-        guard let maxBandwidth else { return Int32(preferred) }
-        // 50 packets/s; IP + UDP + crypt + header + varints ≈ 40 bytes each.
-        let overhead = 50 * 40 * 8
-        return Int32(max(8_000, min(preferred, Int(maxBandwidth) - overhead)))
+    private func applyVoiceQuality() {
+        audio?.capture.setQuality(sentVoiceQuality)
     }
 }
 

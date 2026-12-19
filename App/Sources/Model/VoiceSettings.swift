@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MumbleAudio
 
 /// When our microphone is sent to the server.
 enum TransmitMode: String, CaseIterable, Identifiable {
@@ -28,6 +29,80 @@ enum TransmitMode: String, CaseIterable, Identifiable {
 
     func save() {
         UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
+
+extension AppModel {
+    static let voiceActivationRange: ClosedRange<Double> = -60...(-10)
+    static let outputVolumeRange: ClosedRange<Double> = 0...200
+    static let microphoneVolumeRange: ClosedRange<Float> = -12...18
+}
+
+/// How good our voice sounds to others, and what it costs on the network.
+enum AudioQualityPreset: String, CaseIterable, Identifiable {
+    case low
+    case normal
+    case high
+    case maximum
+    /// The user's own bitrate and packet length.
+    case custom
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .low: "Low"
+        case .normal: "Normal"
+        case .high: "High"
+        case .maximum: "Maximum"
+        case .custom: "Custom"
+        }
+    }
+
+    /// `nil` for `custom`.
+    var quality: VoiceQuality? {
+        switch self {
+        case .low: VoiceQuality(bitrate: 24_000, packetMilliseconds: 40)
+        case .normal: .standard
+        case .high: VoiceQuality(bitrate: 64_000, packetMilliseconds: 20)
+        case .maximum: VoiceQuality(bitrate: 96_000, packetMilliseconds: 10)
+        case .custom: nil
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .low: "For slow or mobile connections. Clear speech, but dull."
+        case .normal: "Like desktop Mumble. Good for speech."
+        case .high: "Fuller sound, also for music."
+        case .maximum: "Best sound and lowest delay, at the most bandwidth."
+        case .custom: "Your own bitrate and packet length."
+        }
+    }
+
+}
+
+/// The chosen preset, and the custom values (kept while a preset is chosen).
+struct AudioQualityChoice: Equatable {
+    var preset: AudioQualityPreset
+    var custom: VoiceQuality
+
+    /// What to send, before any server limit.
+    var quality: VoiceQuality { (preset.quality ?? custom).valid }
+
+    private static let presetKey = "AudioQualityPreset"
+    private static let customKey = "CustomVoiceQuality"
+
+    static func load() -> AudioQualityChoice {
+        let defaults = UserDefaults.standard
+        let preset = defaults.string(forKey: presetKey).flatMap(AudioQualityPreset.init(rawValue:)) ?? .normal
+        let custom = defaults.data(forKey: customKey).flatMap { try? JSONDecoder().decode(VoiceQuality.self, from: $0) }
+        return AudioQualityChoice(preset: preset, custom: custom?.valid ?? .standard)
+    }
+
+    func save() {
+        UserDefaults.standard.set(preset.rawValue, forKey: Self.presetKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(custom), forKey: Self.customKey)
     }
 }
 

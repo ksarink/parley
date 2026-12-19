@@ -19,6 +19,14 @@ final class AppModel {
         }
     }
 
+    /// How our voice is encoded. A connection lowers the bitrate to its server's limit.
+    var audioQuality = AudioQualityChoice.load() {
+        didSet {
+            audioQuality.save()
+            audio?.capture.setQuality(audioQuality.quality)
+            connection?.voiceQuality = audioQuality.quality
+        }
+    }
     /// When to use Apple's echo cancellation (voice processing).
     var echoCancellation = EchoCancellationMode.load() {
         didSet {
@@ -45,7 +53,6 @@ final class AppModel {
             audio?.capture.voiceActivationThreshold = Float(voiceActivationThreshold)
         }
     }
-    static let voiceActivationRange: ClosedRange<Double> = -60...(-10)
     /// Whether voice activation hears speech right now (for the meter).
     var isVoiceDetected: Bool { audio?.capture.isVoiceDetected ?? false }
 
@@ -70,7 +77,6 @@ final class AppModel {
     /// Connected outputs, kept up to date.
     private(set) var outputs = AudioDevices.devices(.output)
     private(set) var defaultOutput = AudioDevices.defaultDevice(.output)
-
     /// Volume of other people, in percent (100 = unchanged).
     var outputVolume = UserDefaults.standard.object(forKey: "OutputVolume") as? Double ?? 100 {
         didSet {
@@ -78,9 +84,6 @@ final class AppModel {
             audio?.mixer.volume = Float(outputVolume / 100)
         }
     }
-
-    static let outputVolumeRange: ClosedRange<Double> = 0...200
-    static let microphoneVolumeRange: ClosedRange<Float> = -12...18
 
     /// Favorite and recent servers for the start screen.
     let servers = ServerList()
@@ -129,6 +132,7 @@ final class AppModel {
         audio?.inputDeviceUID = microphoneID
         audio?.outputDeviceUID = outputID
         audio?.mixer.volume = Float(outputVolume / 100)
+        audio?.capture.setQuality(audioQuality.quality)
         updateVoiceProcessing()
         AudioDevices.observeChanges { [weak self] in
             MainActor.assumeIsolated { self?.devicesChanged() }
@@ -264,6 +268,7 @@ final class AppModel {
         configuration.accessTokens = accessTokens.tokens(for: configuration.address)
         let connection = ConnectionModel(
             configuration: configuration, audio: audio, microphoneTest: microphoneTest, transmitMode: transmitMode,
+            voiceQuality: audioQuality.quality,
             localUsers: localUsers, accessTokens: accessTokens, avatars: avatars, identityID: lastIdentityID
         )
         connection.restore = restore

@@ -12,7 +12,7 @@ public struct EncodedVoice: Sendable, Equatable {
     public let isTerminator: Bool
 }
 
-/// Microphone samples → 48 kHz mono → 20 ms Opus packets.
+/// Microphone samples → 48 kHz mono → Opus packets (20 ms each unless set otherwise).
 ///
 /// The real-time input callback only writes into `ring`. A timer on a private queue drains
 /// it every 10 ms, resamples, and encodes while transmitting. Encoded packets go to the
@@ -40,6 +40,8 @@ public final class CapturePipeline: @unchecked Sendable {
     private var pending: [Float] = []
     private var scratch: [Float] = []
     private var frameCounter: UInt64 = 0
+    /// Samples per packet; 20 ms by default, like desktop Mumble.
+    private var packetSamples = 960
     private var wasTransmitting = false
     private var wasMonitoring = false
     /// Packets handed to the packet handler in the current transmission (for the log).
@@ -54,9 +56,6 @@ public final class CapturePipeline: @unchecked Sendable {
 
     private static let log = Logger(subsystem: "Parley", category: "Audio")
 
-    /// Samples per packet: 20 ms, like desktop Mumble's default.
-    static let packetSamples = 960
-    private static let framesPerPacket = UInt64(packetSamples / OpusFormat.samplesPerFrame)
     private static let outputFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: Double(OpusFormat.sampleRate), channels: 1, interleaved: false
     )
@@ -115,7 +114,7 @@ public final class CapturePipeline: @unchecked Sendable {
     /// Whether our voice is being sent right now.
     public var isSending: Bool { sending.load(ordering: .relaxed) }
 
-    /// Input level of the last 20 ms in dBFS (−100 … 0), after automatic gain and volume.
+    /// Input level of the last packet's audio in dBFS (−100 … 0), after automatic gain and volume.
     public var level: Float { Float(bitPattern: levelBits.load(ordering: .relaxed)) }
 
     public func setPacketHandler(_ handler: (@Sendable (EncodedVoice) -> Void)?) {
@@ -128,6 +127,20 @@ public final class CapturePipeline: @unchecked Sendable {
 
     public func setBitrate(_ bitrate: Int32) {
         queue.async { try? self.encoder.setBitrate(bitrate) }
+    }
+
+    /// Audio per packet: 10, 20, 40 or 60 ms (others are ignored). Takes effect with the next
+    /// packet.
+    public func setPacketMilliseconds(_ milliseconds: Int) {
+        guard VoiceQuality.packetLengths.contains(milliseconds) else { return }
+        queue.async { self.packetSamples = milliseconds * Int(OpusFormat.sampleRate) / 1000 }
+    }
+
+    /// Bitrate and packet length together.
+    public func setQuality(_ quality: VoiceQuality) {
+        let quality = quality.valid
+        setBitrate(Int32(quality.bitrate))
+        setPacketMilliseconds(quality.packetMilliseconds)
     }
 
     // MARK: - Lifecycle (called by AudioEngine)
@@ -190,9 +203,9 @@ public final class CapturePipeline: @unchecked Sendable {
             append(scratch[0..<n])
         }
 
-        while pending.count >= Self.packetSamples {
-            let chunk = Array(pending[0..<Self.packetSamples])
-            pending.removeFirst(Self.packetSamples)
+        while pending.count >= packetSamples {
+            let chunk = Array(pending[0..<packetSamples])
+            pending.removeFirst(packetSamples)
             process(chunk)
         }
     }
@@ -229,7 +242,7 @@ public final class CapturePipeline: @unchecked Sendable {
         let frameNumber = frameCounter
         // Count frames even while not transmitting, so a new transmission never reuses frame
         // numbers that receivers might still have in their jitter buffers.
-        frameCounter += Self.framesPerPacket
+        frameCounter += UInt64(chunk.count / OpusFormat.samplesPerFrame)
 
         let meanSquare = chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)
         let decibels = meanSquare > 0 ? max(-100, 10 * log10(meanSquare)) : -100
